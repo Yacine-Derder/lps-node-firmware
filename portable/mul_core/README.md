@@ -470,3 +470,14 @@ fair policy,AA delay0. Revision23 fingerprints are65321A17 (two ALRs) and8D53EE3
 (three). Revision1 fingerprints are856AB19D and6D0B45BD. All timing, IDs and revision
 must match when comparing hashes. Stored CRC is826414CC for all four legacy
 encodings, reproducing the original cancellation bug.
+
+## Milestone 3A AR overlay
+
+`mul_adaptive_plan.h/.c` validate a one-rotation AR override against the
+selected codec 6 baseline. Its version, reference session, activation sequence,
+revision, assignments and CRC are separate from persisted codec 6. The stage
+buffer is caller-owned, volatile, idempotent for identical candidates and
+invalidated by a reference-session change or the activation boundary. The API
+is compiled and host-tested. Production adapters have no call path to stage
+or activate it. There is no new USB, UART, telemetry, or RF command, and no
+change to antenna configuration or the EEPROM layout.
