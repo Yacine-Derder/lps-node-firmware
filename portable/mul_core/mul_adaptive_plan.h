@@ -4,7 +4,7 @@
 #include "mul_ranging_plan.h"
 
 #define MUL_ADAPTIVE_VERSION 1u
-#define MUL_ADAPTIVE_LEAD_CYCLES 3u
+#define MUL_ADAPTIVE_LEAD_CYCLES 5u
 #define MUL_ADAPTIVE_MAX_BYTES (32u + 2u * 4u * MUL_MAX_RLRS)
 
 typedef struct {

@@ -17,6 +17,8 @@ const char *mulAdaptivePlanDecode(const uint8_t *wire,size_t size,
     base->kalmanBudgetMs!=10||base->twrWindowMs!=30||base->broadcast.txLeadUs!=1000||
     base->broadcast.rxBudgetUs!=2000||base->broadcast.airtimeUs!=1000||base->broadcast.guard100us!=1)
   return "unsupported codec 6 baseline";
+ for(unsigned i=0;i<base->broadcast.count;i++)if(!base->broadcast.ids[i])return "adaptive ALR roster";
+ for(unsigned i=0;i<base->rlrCount;i++)if(!base->rlrs[i])return "adaptive RLR roster";
  if(!wire||size!=32u+2u*budget.arPairs||memcmp(wire,"M3AR",4)||
     wire[4]!=MUL_ADAPTIVE_VERSION||wire[5]!=budget.arPairs||wire[6]||wire[7])
   return "adaptive header/length";
