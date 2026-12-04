@@ -1035,3 +1035,18 @@ instructions for canonical fingerprint computation, 28,815 vs 32,248 for
 reference decode, and 28,984 vs 32,417 for follower encode on the baseline fixture.
 This establishes extra work on the 5 ms path and does not establish which
 decision caused the physical misses. The emulator excludes SPI and IRQ timing.
+
+RF activation now binds a canonical fingerprint to the validated, immutable
+plan. Radio init discards the previous binding before checking the new schedule.
+RF OFF prevents callbacks and the next ON rebinds from the selected plan.
+Reference and follower broadcasts use the bound identity directly. The decoder
+checks the RF5 version and fingerprint before decoding the unchanged payload.
+ALR TWR binds the same fingerprint to each reserved pair and cycle.
+
+The bound path executes 1,786 instructions for reference decode and 4,720 for
+follower encode for either plan. This removes about 89–90% of the two codec
+calls' baseline instruction count. The production DW1000 driver harness also
+arms ALR 134 at its aligned 5 ms target across both rotations with scripted
+1 ms RX dispatch and 50 µs per SPI transfer, and rejects old or invalid plans
+after radio reinitialization. CPU time, real SPI timing, IRQs and RF behavior
+on the deployed hardware still need an operator-run comparison.

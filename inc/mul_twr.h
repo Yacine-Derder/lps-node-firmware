@@ -79,6 +79,7 @@ bool mulTwrResults(const uint64_t stamps[6], const mulPower_t power[3],
   uint32_t *raw, uint32_t *corrected); // UINT32_MAX corrected means unavailable.
 void mulTwrConfigureNetwork(const mulNetwork_t *network);
 void mulTwrInit(mulTwr_t *twr);
+bool mulTwrConfigurePlanBound(mulTwr_t *twr,const mulPlanRadio_t *radio,uint32_t cycle,unsigned operation);
 bool mulTwrConfigurePlan(mulTwr_t *twr,const mulRangingPlan_t *plan,uint32_t cycle,unsigned operation);
 bool mulTwrConfigureSchedule(mulTwr_t *twr,const mulSchedule_t *schedule,unsigned slot,unsigned window);
 void mulTwrCancel(mulTwr_t *twr, dwDevice_t *dev, const char *reason, bool invalidateDelay);

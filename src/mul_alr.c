@@ -28,7 +28,8 @@
 #define MUL_TX_ERROR_STATUS UINT16_C(0x0408)
 
 static const mulNetwork_t *alrNetwork;
-static const mulRangingPlan_t *activePlan;
+static mulPlanRadio_t planRadio;
+#define activePlan planRadio.plan
 static uint32_t servedOperations;
 typedef struct {uint64_t start,poll,end;bool compensated;} mulLocalReservation_t;
 static struct {
@@ -63,7 +64,7 @@ static uint64_t refTx(void){return multiMode?referenceState.multi.txTimestamp:fo
 
 // Follower decision codes: 0 armed,1 late before setup,2 future/stale,
 // 3 DX readback,4 payload,5 late after setup,6 hardware warning,
-// 7 RX age,8 rejected frame,9 old/duplicate. No formatting in the measured path.
+// 7 RX age,8 rejected frame,9 old/duplicate,10 clock observation skipped. No formatting in the measured path.
 static uint8_t slotReason;
 #if MUL_SLOT_TRACE
 static mulLogRecord_t slotTrace;
@@ -153,7 +154,7 @@ static bool readBroadcast(dwDevice_t *dev,mulTestPacket_t *packet,uint64_t *arri
  if(!multiMode)return mulRxReadBroadcastNetwork(alrNetwork,dev,packet,arrival,NULL);
  unsigned n=dwGetDataLength(dev);if(n!=MUL_MULTI_REFERENCE_BYTES&&n!=MUL_MULTI_FOLLOWER_BYTES)return false;
  uint8_t frame[MUL_MULTI_FOLLOWER_BYTES];mulMultiBroadcast_t decoded;dwGetData(dev,frame,n);
- if(!(activePlan?mulPlanBroadcastDecode(activePlan,frame,n,&decoded):mulMultiBroadcastDecode(schedule,frame,n,&decoded)))return false;
+ if(!(activePlan?mulPlanBroadcastDecodeBound(&planRadio,frame,n,&decoded):mulMultiBroadcastDecode(schedule,frame,n,&decoded)))return false;
  dwTime_t rx={.full=0};dwGetRawReceiveTimestamp(dev,&rx);
  int64_t age=mulTimestampDifference(readHardwareTime(dev),rx.full);
  SLOT_TIME(0,mulTimestampMask(rx.full));
@@ -166,7 +167,7 @@ static bool readBroadcast(dwDevice_t *dev,mulTestPacket_t *packet,uint64_t *arri
 static void mulAlrInit(uwbConfig_t *config, dwDevice_t *dev)
 {
   deferredClock.fit.active=false;followerPrep.ready=false;restartEvidence.valid=false;
-  activePlan=config->mulPlan;servedOperations=0;
+  planRadio=(mulPlanRadio_t){0};servedOperations=0;
   dwIdle(dev);
   mulAntennaConfigure(dev);
   dwReceivePermanently(dev, false);
@@ -190,7 +191,9 @@ static void mulAlrInit(uwbConfig_t *config, dwDevice_t *dev)
       (void)mulSchedulePair(schedule,index?index:1,&config->mulNetwork);
       if(mulNetworkRole(alrNetwork,source)!=alrRole)alrRole=mulAlrUnsupported;}
   }
-  if(activePlan&&(!multiMode||mulRangingPlanValidate(activePlan,NULL)||mulScheduleFingerprint(&activePlan->broadcast)!=mulScheduleFingerprint(&config->mulSchedule)))alrRole=mulAlrUnsupported;
+  if(config->mulPlan&&(!multiMode||
+     mulScheduleFingerprint(&config->mulPlan->broadcast)!=mulScheduleFingerprint(&config->mulSchedule)||
+     !mulPlanRadioBind(&planRadio,config->mulPlan)))alrRole=mulAlrUnsupported;
   if(!multiMode&&!mulScheduleTag(mulNetworkSlotMs(alrNetwork)))alrRole=mulAlrUnsupported;
 #if !MUL_HYBRID_CH5
   if(multiMode&&schedule->profile==MUL_PROFILE_EXPERIMENTAL&&(config->lowBitrate||config->longPreamble))alrRole=mulAlrUnsupported;
@@ -247,7 +250,7 @@ static bool startDelayedTx(dwDevice_t *dev, dwTime_t rawTx, uint16_t txAntennaDe
   pendingTimestamp = mulTimestampMask(programmed.full + txAntennaDelay);
   unsigned int length=MUL_TEST_FRAME_LENGTH;
   if(alrRole!=mulAlrFollower) {
-  if(multiMode)length=activePlan?mulPlanBroadcastEncode(txFrame,sizeof(txFrame),activePlan,0,pendingSequence,pendingTimestamp,NULL):mulMultiBroadcastEncode(txFrame,sizeof(txFrame),schedule,0,pendingSequence,pendingTimestamp,NULL);
+  if(multiMode)length=activePlan?mulPlanBroadcastEncodeBound(txFrame,sizeof(txFrame),&planRadio,0,pendingSequence,pendingTimestamp,NULL):mulMultiBroadcastEncode(txFrame,sizeof(txFrame),schedule,0,pendingSequence,pendingTimestamp,NULL);
   else (void)mulEncodeScheduledPacket(txFrame,source,pendingSequence,pendingTimestamp,mulNetworkSlotMs(alrNetwork));
   }
   if (alrRole==mulAlrFollower) {
@@ -263,7 +266,7 @@ static bool startDelayedTx(dwDevice_t *dev, dwTime_t rawTx, uint16_t txAntennaDe
     if (relation.version==2 && !supplied&&mulGeometrySource()==mulDelayTwr)
       relation.delayState=mulTwrPropagationState(&ranging,&followerClock,(uint32_t)xTaskGetTickCount()*portTICK_PERIOD_MS);
     mulTestPacket_t packet={.sequence=pendingSequence,.txTimestamp=pendingTimestamp,.slotMs=mulNetworkSlotMs(alrNetwork)}; memcpy(packet.source,source,8);
-    if(multiMode)length=activePlan?mulPlanBroadcastEncode(txFrame,sizeof(txFrame),activePlan,localSlot,pendingSequence,pendingTimestamp,&relation):mulMultiBroadcastEncode(txFrame,sizeof(txFrame),schedule,localSlot,pendingSequence,pendingTimestamp,&relation);
+    if(multiMode)length=activePlan?mulPlanBroadcastEncodeBound(txFrame,sizeof(txFrame),&planRadio,localSlot,pendingSequence,pendingTimestamp,&relation):mulMultiBroadcastEncode(txFrame,sizeof(txFrame),schedule,localSlot,pendingSequence,pendingTimestamp,&relation);
     else {mulRelationEncode(txFrame,&packet,&relation);length=MUL_RELATION_FRAME_LENGTH;}
   }
   if(!length){slotReason=4;dwIdle(dev);return false;}
@@ -369,7 +372,7 @@ static bool prepareFollower(dwDevice_t *dev,const mulRangingOperation_t *op,unsi
  mulDelaySource_t source=mulGeometrySource();mulLocalReservation_t local;
  bool mapped=mapReservation(op,now,&local,&followerPrep.prepare);
  uint64_t mappedAt=mulLogLevel()==mulLogDebug?readHardwareTime(dev):0;(void)mappedAt;
- if(!mapped||!mulTwrConfigurePlan(&ranging,activePlan,refSequence(),index)||
+ if(!mapped||!mulTwrConfigurePlanBound(&ranging,&planRadio,refSequence(),index)||
     (source==mulDelayExternal&&context!=mulGeometryContext())) {
   servedOperations|=UINT32_C(1)<<index;
   mulAlrTiming(5,refSequence(),op->initiator,op->responder,1,began,mappedAt,readHardwareTime(dev),0);
@@ -389,7 +392,7 @@ static bool plannedFollowerOperation(dwDevice_t *dev,uwbEvent_t event,mulAlrRole
    int64_t phase=mulTimestampDifference(now,refRx());
    if(phase>=(int64_t)((uint64_t)op.startUs*MUL_DTU_PER_MS/1000)&&phase<(int64_t)((uint64_t)op.endUs*MUL_DTU_PER_MS/1000)) {
     if(ranging.active&&(ranging.id!=refSequence()||ranging.operation!=index))mulTwrCancel(&ranging,dev,"reservation_turnaround",false);
-    *role=mulAlrFollower;return mulTwrConfigurePlan(&ranging,activePlan,refSequence(),index);
+    *role=mulAlrFollower;return mulTwrConfigurePlanBound(&ranging,&planRadio,refSequence(),index);
    }
   }else if((op.kind==MUL_PLAN_AR||op.kind==MUL_PLAN_FF)&&op.initiator==source[0]) {
    *role=mulAlrReference;
@@ -415,7 +418,7 @@ static bool plannedFollowerOperation(dwDevice_t *dev,uwbEvent_t event,mulAlrRole
         (followerPrep.source!=mulDelayExternal||(followerPrep.context==mulGeometryContext()&&mulGeometrySnapshot(ms,NULL,NULL)==mulPoseAvailable)))
       {ranging.epoch=followerClock.epoch;mulTwrStartTargets(&ranging,dev,refSequence(),local.poll,local.end);}
      else mulAlrTiming(5,refSequence(),op.initiator,op.responder,2,now,local.start,local.poll,0);
-    }else if(mulTwrConfigurePlan(&ranging,activePlan,refSequence(),index))
+    }else if(mulTwrConfigurePlanBound(&ranging,&planRadio,refSequence(),index))
       {ranging.epoch=followerClock.epoch;mulTwrStartTargets(&ranging,dev,refSequence(),local.poll,local.end);}
    }
    return ranging.planned&&ranging.active&&ranging.id==refSequence()&&ranging.operation==index;
@@ -436,7 +439,7 @@ static uint32_t plannedFollowerWait(dwDevice_t *dev,uint32_t fallback) {
    // Bind before the POLL, after the broadcast/Kalman protected work. The
    // packet callback then needs only the frozen identity, not a plan hash.
    if(activePlan->policy==MUL_PLAN_TDMA&&!flags.tx&&!deferredClock.fit.active&&!ranging.active) {
-    (void)mulTwrConfigurePlan(&ranging,activePlan,refSequence(),index);
+    (void)mulTwrConfigurePlanBound(&ranging,&planRadio,refSequence(),index);
     now=readHardwareTime(dev); // Binding time is not part of the requested sleep.
    }
    start=mulTimestampMask(refRx()+(uint64_t)op.startUs*MUL_DTU_PER_MS/1000);
@@ -743,7 +746,7 @@ static uint32_t plannedReferenceService(dwDevice_t *dev,bool start) {
    int follower=mulScheduleIndex(schedule,op.responder);
    if(op.initiator==source[0]&&(op.kind==MUL_PLAN_AR||(follower>0&&(followerSeen&(1u<<follower))))&&
       phase<(int64_t)((uint64_t)op.pollUs*MUL_DTU_PER_MS/1000)-(int64_t)minimumLeadDtu()&&
-      mulTwrConfigurePlan(&ranging,activePlan,pendingSequence,index)){ranging.epoch=followerClock.epoch;mulTwrStart(&ranging,dev,pendingSequence,pendingTimestamp);}
+      mulTwrConfigurePlanBound(&ranging,&planRadio,pendingSequence,index)){ranging.epoch=followerClock.epoch;mulTwrStart(&ranging,dev,pendingSequence,pendingTimestamp);}
   }else {
    int64_t remaining=begins-phase;
    uint32_t ms=remaining<=0?1:(uint32_t)((remaining+MUL_DTU_PER_MS-1)/MUL_DTU_PER_MS);

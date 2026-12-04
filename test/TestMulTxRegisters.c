@@ -635,7 +635,7 @@ static void slotPlan(mulRangingPlan_t *p,unsigned slotMs,unsigned id) {
 }
 static void slotReference(const mulRangingPlan_t *p,uint32_t cycle,uint64_t rx,uint64_t latency) {
  unsigned n=mulPlanBroadcastEncode(registers[RX_BUFFER],sizeof(registers[RX_BUFFER]),p,0,cycle,
-   mulTimestampMask((uint64_t)cycle*1000*63897600),NULL);
+   mulTimestampMask((uint64_t)cycle*p->broadcast.periodMs*63897600),NULL);
  TEST_ASSERT_EQUAL(40,n);registers[RX_FINFO][0]=n+2;mulEncodeTimestamp(registers[RX_TIME],rx);
  systemTime=mulTimestampMask(rx+latency);started=false;systemReads=preDxReads=0;
  registers[SYS_STATUS][1]=1<<(RXFCG_BIT-8);dwHandleInterrupt(&radio);
@@ -762,6 +762,52 @@ void test_tdmaRealDriverBothFollowerPositionsKeepFiveMsLeadAndRearmAt200ms(void)
    TEST_ASSERT_EQUAL(RX_MODE,radio.deviceMode);
 #if MUL_SLOT_TRACE
    slotLines[0]=0;slotDrain();TEST_ASSERT_TRUE(slotWhy(0));
+#endif
+  }
+ }
+}
+
+void test_codec6FirstFollowerTurnsAtFiveMsAndRebindsOnRadioInit(void) {
+ setUp();
+ mulRangingPlan_t plans[2];
+ slotPlan(&plans[0],5,134);
+ mulRangingPlanTdma(&plans[0]);
+ plans[0].broadcast.count=4;plans[0].broadcast.ids[3]=135;
+ plans[0].broadcast.periodMs=100;plans[0].replyMs=5;plans[0].twrWindowMs=30;
+ plans[0].enabled|=MUL_PLAN_FF;
+ plans[1]=plans[0];plans[1].rlrCount=2;plans[1].rlrs[1]=142;
+ TEST_ASSERT_EQUAL_HEX32(0xec2b4b2a,mulRangingPlanFingerprint(&plans[0]));
+ TEST_ASSERT_EQUAL_HEX32(0xcd303f83,mulRangingPlanFingerprint(&plans[1]));
+ nodeConfig.mulSchedule=plans[0].broadcast;
+ spiCostDtu=50*638976/10;
+ for(unsigned run=0;run<4;run++) {
+  unsigned plan=run==1?1:0;
+  // Apply the same radio init that OFF/ON or boot invokes. Run 2 has a
+  // selected plan but an invalid RLR roster and must clear the old binding.
+  mulRangingPlan_t selected=plans[plan];
+  if(run==2)selected.rlrs[0]=134;
+  nodeConfig.mulPlan=&selected;mulAlrAlgorithm.init(&nodeConfig,&radio);
+  slotReference(&plans[1-plan],0,0,63897600);
+  TEST_ASSERT_FALSE(started);
+  for(unsigned cycle=0;cycle<(run==2?1:14);cycle++) {
+   uint64_t rx=(uint64_t)cycle*100*63897600;
+   fakeTicks=cycle*100;slotReference(&plans[plan],cycle,rx,63897600);
+   TEST_ASSERT_EQUAL(run!=2,started);
+   if(!started)continue;
+   mulMultiBroadcast_t decoded;
+   TEST_ASSERT_TRUE(mulPlanBroadcastDecode(&plans[plan],transmitted,80,&decoded));
+   TEST_ASSERT_FALSE(mulPlanBroadcastDecode(&plans[1-plan],transmitted,80,&decoded));
+   TEST_ASSERT_EQUAL_UINT(134,decoded.packet.source[0]);
+   TEST_ASSERT_EQUAL_UINT(cycle,decoded.packet.sequence);
+   int64_t offset=mulTimestampDifference(decoded.packet.txTimestamp,rx);
+   TEST_ASSERT_TRUE(offset>=5*63897600&&offset<5*63897600+512);
+   TEST_ASSERT_TRUE(mulTimestampDifference(mulDecodeTimestamp(registers[DX_TIME]),systemTime)>=63897600);
+   systemTime=mulTimestampMask(decoded.packet.txTimestamp+63897600);
+   registers[SYS_STATUS][0]=1<<TXFRS_BIT;dwHandleInterrupt(&radio);
+   systemTime=rx+65*63897600ULL;fakeTicks+=65;
+   mulAlrAlgorithm.onEvent(&radio,eventTimeout);
+#if MUL_SLOT_TRACE
+   slotLines[0]=0;slotDrain();
 #endif
   }
  }

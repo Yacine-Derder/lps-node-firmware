@@ -51,6 +51,15 @@ void _start(void){
   costBegin(key+1);if(!mulPlanBroadcastDecode(&p,reference,40,&decoded))failure++;costEnd();
   if(decoded.slot!=0||decoded.packet.sequence!=7||decoded.packet.source[0]!=132)failure++;
   costBegin(key+2);if(mulPlanBroadcastEncode(follower,sizeof(follower),&p,1,7,319488123,&relation)!=80)failure++;costEnd();
+#ifdef MUL_PLAN_RADIO_BINDING
+  mulPlanRadio_t radio;
+  uint8_t fast[80];
+  costBegin(key+3);if(!mulPlanRadioBind(&radio,&p)||radio.fingerprint!=expected)failure++;costEnd();
+  costBegin(key+4);if(!mulPlanBroadcastDecodeBound(&radio,reference,40,&decoded))failure++;costEnd();
+  costBegin(key+5);if(mulPlanBroadcastEncodeBound(fast,sizeof(fast),&radio,1,7,319488123,&relation)!=80)failure++;costEnd();
+  if(memcmp(follower,fast,80))failure++;
+  if(mulPlanRadioBind(&radio,NULL)||mulPlanBroadcastDecodeBound(&radio,reference,40,&decoded))failure++;
+#endif
   if(!mulPlanBroadcastDecode(&p,follower,80,&decoded)||decoded.slot!=1||
      decoded.packet.source[0]!=134||decoded.packet.txTimestamp!=319488123)failure++;
  }

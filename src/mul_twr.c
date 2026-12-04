@@ -83,7 +83,8 @@ void mulTwrTracePoll(bool (*write)(const char *,unsigned)) {
  (void)write;
 #endif
 }
-bool mulTwrConfigurePlan(mulTwr_t *twr,const mulRangingPlan_t *plan,uint32_t cycle,unsigned index) {
+bool mulTwrConfigurePlanBound(mulTwr_t *twr,const mulPlanRadio_t *radio,uint32_t cycle,unsigned index) {
+ const mulRangingPlan_t *plan=radio->plan;
  // The stopped radio owns an immutable plan. Repeated callbacks must not
  // regenerate its pair graph/hash in the RX-to-delayed-TX critical path.
  if(twr&&twr->planned&&plannedSession.plan==plan&&plannedSession.cycle==cycle&&
@@ -96,9 +97,16 @@ bool mulTwrConfigurePlan(mulTwr_t *twr,const mulRangingPlan_t *plan,uint32_t cyc
   if(index<twr->operation||(index==twr->operation&&!twr->active))return false;
  }else twr->attempted=false;
  if(!twr->planned||twr->id!=cycle||twr->operation!=index)twr->attempted=false;
- if(!mulPlanTwrBind(&plannedSession.binding,plan,cycle,index))return false;
+ if(!mulNetworkInit(&plannedSession.binding.network,op.initiator,op.responder))return false;
+ plannedSession.binding.network.slotMs=plan->broadcast.slotMs;
+ plannedSession.binding.fingerprint=radio->fingerprint;
+ plannedSession.binding.cycle=cycle;plannedSession.binding.operation=(uint8_t)index;
  twr->planned=true;twr->multiProfile=true;twr->id=cycle;twr->operation=(uint8_t)index;
  plannedSession.plan=plan;plannedSession.op=op;plannedSession.cycle=cycle;return true;
+}
+bool mulTwrConfigurePlan(mulTwr_t *twr,const mulRangingPlan_t *plan,uint32_t cycle,unsigned index) {
+ mulPlanRadio_t radio;
+ return mulPlanRadioBind(&radio,plan)&&mulTwrConfigurePlanBound(twr,&radio,cycle,index);
 }
 static bool aaOperation(const mulTwr_t *twr) {
  return !twr->planned||plannedSession.op.kind==MUL_PLAN_AA;

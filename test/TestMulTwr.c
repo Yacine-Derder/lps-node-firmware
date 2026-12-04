@@ -2063,7 +2063,7 @@ void test_ffAllPairsRunBothProductionFollowersWithKalmanCalibrationAndFixedSlots
   mulScheduleLegacy(&p.broadcast,132,134,5);mulScheduleExperimental(&p.broadcast);
   p.broadcast.count=4;p.broadcast.ids[2]=133;p.broadcast.ids[3]=135;
   p.broadcast.periodMs=100;p.broadcast.txLeadUs=1000;p.broadcast.rxBudgetUs=2000;p.broadcast.rangingFlags=0;
-  mulRangingPlanTdma(&p);p.enabled|=MUL_PLAN_FF;p.twrWindowMs=30;activePlan=simulationPlan=&p;
+  mulRangingPlanTdma(&p);p.enabled|=MUL_PLAN_FF;p.twrWindowMs=30;simulationPlan=&p;TEST_ASSERT_TRUE(mulPlanRadioBind(&planRadio,&p));
   unsigned cycle=40+pair;mulRangingOperation_t op;TEST_ASSERT_TRUE(mulRangingPlanOperation(&p,cycle,0,&op));
   TEST_ASSERT_EQUAL(MUL_PLAN_FF,op.kind);
   // POLL crosses the initiator's 40-bit hardware wrap. The designated reference

@@ -19,7 +19,7 @@ typedef struct {
  mulMultiValue_t values[MUL_MAX_ALRS-1];
 } mulMultiCycle_t;
 typedef struct {
- const mulRangingPlan_t *plan; // Optional immutable caller-owned configuration.
+ mulPlanRadio_t planRadio; // Optional immutable caller-owned configuration.
  mulSchedule_t schedule;mulClock_t rate;
  mulClockFit_t fit;mulClockFitConfig_t clockConfig;
  mulReferenceEvidence_t restartEvidence;
@@ -28,7 +28,7 @@ typedef struct {
  uint64_t followerEpoch[MUL_MAX_ALRS-1];
  mulMultiValue_t values[MUL_MAX_ALRS-1];
  uint16_t captureAge[MUL_MAX_ALRS];
- uint32_t cycle,cycleStartMs,lastCycleMs;
+ uint32_t cycle,cycleStartMs,lastCycleMs,scheduleFingerprint;
  uint32_t received,rejected,duplicates,old,late,mismatches,cycles;
  uint8_t seenMask,awaitEpochMask;
  bool stationary,hasCycle,active;

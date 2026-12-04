@@ -5,6 +5,17 @@
 #include "mul_multi_protocol.h"
 // RF5 uses semantic plan fingerprints; live RF4 peers fail closed.
 #define MUL_PLAN_RADIO_VERSION 5u
+/* Rebind on activation/restart. Plan storage is immutable until the radio stops.
+ * A failed bind clears any prior identity. NULL plan is unbound. */
+#define MUL_PLAN_RADIO_BINDING 1u
+typedef struct {
+ const mulRangingPlan_t *plan;
+ uint32_t fingerprint;
+} mulPlanRadio_t;
+bool mulPlanRadioBind(mulPlanRadio_t *radio,const mulRangingPlan_t *plan);
+size_t mulPlanBroadcastEncodeBound(uint8_t *out,size_t capacity,const mulPlanRadio_t *radio,
+ unsigned slot,uint32_t cycle,uint64_t tx,const mulRelation_t *relation);
+bool mulPlanBroadcastDecodeBound(const mulPlanRadio_t *radio,const uint8_t *frame,size_t length,mulMultiBroadcast_t *out);
 size_t mulPlanBroadcastEncode(uint8_t *out,size_t capacity,const mulRangingPlan_t *plan,unsigned slot,uint32_t cycle,uint64_t tx,const mulRelation_t *relation);
 bool mulPlanBroadcastDecode(const mulRangingPlan_t *plan,const uint8_t *frame,size_t length,mulMultiBroadcast_t *out);
 bool mulPlanTwrEncode(uint8_t out[MUL_MULTI_TWR_BYTES],const mulRangingPlan_t *plan,unsigned operation,const mulTwrPacket_t *packet);

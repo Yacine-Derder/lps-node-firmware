@@ -21,6 +21,11 @@ typedef struct {mulTestPacket_t packet;mulRelation_t relation;uint8_t slot;} mul
 size_t mulMultiBroadcastEncode(uint8_t *out,size_t capacity,const mulSchedule_t *s,unsigned slot,
  uint32_t cycle,uint64_t tx,const mulRelation_t *relation);
 bool mulMultiBroadcastDecode(const mulSchedule_t *s,const uint8_t *frame,size_t n,mulMultiBroadcast_t *out);
+/* Shared payload codec. The caller supplies the active, validated RF identity. */
+size_t mulMultiBroadcastEncodeIdentity(uint8_t *out,size_t capacity,const mulSchedule_t *schedule,
+ unsigned slot,uint32_t cycle,uint64_t tx,const mulRelation_t *relation,uint8_t version,uint32_t fingerprint);
+bool mulMultiBroadcastDecodeIdentity(const mulSchedule_t *schedule,const uint8_t *frame,size_t length,
+ mulMultiBroadcast_t *out,uint8_t version,uint32_t fingerprint);
 bool mulMultiTwrEncode(uint8_t out[MUL_MULTI_TWR_BYTES],const mulSchedule_t *s,unsigned window,const mulTwrPacket_t *packet);
 bool mulMultiTwrDecode(const mulSchedule_t *s,unsigned window,const uint8_t *frame,size_t n,mulTwrPacket_t *out,unsigned *slot);
 #endif

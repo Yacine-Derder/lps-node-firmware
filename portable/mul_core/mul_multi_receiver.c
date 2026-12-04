@@ -10,13 +10,18 @@ bool mulMultiReceiverInit(mulMultiReceiver_t *s,const mulSchedule_t *schedule,co
  if(receiver[6]!=0xcf||receiver[7]!=0xbc)return false;
  for(unsigned i=1;i<6;i++)if(receiver[i])return false;
  if(mulScheduleIndex(schedule,receiver[0])>=0)return false;
- memset(s,0,sizeof(*s));s->schedule=*schedule;s->stationary=stationary&&!MUL_RX_MOTION_GUARD;mulClockReset(&s->rate);mulClockFitDefaults(&s->clockConfig);s->clockConfig.periodMs=schedule->periodMs;mulClockFitReset(&s->fit);
+ memset(s,0,sizeof(*s));s->schedule=*schedule;s->scheduleFingerprint=mulScheduleFingerprint(schedule);s->stationary=stationary&&!MUL_RX_MOTION_GUARD;mulClockReset(&s->rate);mulClockFitDefaults(&s->clockConfig);s->clockConfig.periodMs=schedule->periodMs;mulClockFitReset(&s->fit);
  for(unsigned i=0;i<MUL_MAX_ALRS;i++)memcpy(s->sources[i].receiverClock,receiver,8);
  return true;
 }
 bool mulMultiReceiverInitPlan(mulMultiReceiver_t *s,const mulRangingPlan_t *plan,const uint8_t receiver[8],bool stationary) {
- if(mulRangingPlanValidate(plan,NULL)||!mulMultiReceiverInit(s,&plan->broadcast,receiver,stationary))return false;
- s->plan=plan;return true;
+ if(!s)return false;
+ mulPlanRadio_t radio;
+ if(!mulPlanRadioBind(&radio,plan)||!mulMultiReceiverInit(s,&plan->broadcast,receiver,stationary)) {
+  memset(s,0,sizeof(*s));
+  return false;
+ }
+ s->planRadio=radio;return true;
 }
 static void begin(mulMultiReceiver_t *s,uint32_t cycle,unsigned slot,uint32_t now) {
  s->cycle=cycle;s->cycleStartMs=now-mulScheduleOffsetMs(&s->schedule,slot);s->lastCycleMs=now;
@@ -44,7 +49,7 @@ static void evaluate(mulMultiReceiver_t *s,unsigned slot,uint32_t now) {
 }
 static void finish(mulMultiReceiver_t *s,mulMultiCycle_t *out) {
  memset(out,0,sizeof(*out));
- out->cycle=s->cycle;out->observedMs=s->cycleStartMs;out->fingerprint=s->plan?mulRangingPlanFingerprint(s->plan):mulScheduleFingerprint(&s->schedule);
+ out->cycle=s->cycle;out->observedMs=s->cycleStartMs;out->fingerprint=s->planRadio.plan?s->planRadio.fingerprint:s->scheduleFingerprint;
  out->revision=s->schedule.revision;out->slotMs=s->schedule.slotMs;out->periodMs=s->schedule.periodMs;
  out->count=s->schedule.count;memcpy(out->ids,s->schedule.ids,MUL_MAX_ALRS);out->seenMask=s->seenMask;
  if(s->seenMask&1u)out->referenceRx=s->sources[0].source.rxTimestamp;
@@ -83,11 +88,13 @@ static void invalidateReference(mulMultiReceiver_t *s) {
  s->seenMask=0;s->active=false;s->hasCycle=false;
 }
 bool mulMultiReceiverReceive(mulMultiReceiver_t *s,const uint8_t *frame,size_t n,uint64_t rx,uint32_t age,uint32_t now,mulMultiReceiveOutput_t *out) {
- if(!s||!frame||!out||rx>MUL_TIMESTAMP_MASK)return false;
+ if(!s||!s->schedule.count||!frame||!out||rx>MUL_TIMESTAMP_MASK)return false;
  memset(out,0,sizeof(*out));
- if(!(s->plan?mulPlanBroadcastDecode(s->plan,frame,n,&out->broadcast):mulMultiBroadcastDecode(&s->schedule,frame,n,&out->broadcast))) {
+ if(!(s->planRadio.plan?mulPlanBroadcastDecodeBound(&s->planRadio,frame,n,&out->broadcast):
+     mulMultiBroadcastDecodeIdentity(&s->schedule,frame,n,&out->broadcast,
+      s->schedule.profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION,s->scheduleFingerprint))) {
   s->rejected++;s->mismatches++;
-  if(s->active&&n==MUL_MULTI_FOLLOWER_BYTES&&frame[24]==MUL_MULTI_FOLLOWER_TYPE&&frame[34]==(s->plan?MUL_PLAN_RADIO_VERSION:(s->schedule.profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION))) {
+  if(s->active&&n==MUL_MULTI_FOLLOWER_BYTES&&frame[24]==MUL_MULTI_FOLLOWER_TYPE&&frame[34]==(s->planRadio.plan?MUL_PLAN_RADIO_VERSION:(s->schedule.profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION))) {
    unsigned slot=frame[35];uint32_t cycle=0;for(unsigned i=0;i<4;i++)cycle|=(uint32_t)frame[25+i]<<(8*i);
    if(slot>0&&slot<s->schedule.count&&cycle==s->cycle&&!(s->seenMask&(1u<<slot))) {
     uint8_t id[8]={s->schedule.ids[slot],0,0,0,0,0,0xcf,0xbc};

@@ -3,16 +3,29 @@
 #include <string.h>
 static uint32_t hash(const uint8_t *b){return (uint32_t)b[0]|((uint32_t)b[1]<<8)|((uint32_t)b[2]<<16)|((uint32_t)b[3]<<24);}
 static void putHash(uint8_t *b,uint32_t n){for(unsigned i=0;i<4;i++)b[i]=(uint8_t)(n>>(8*i));}
+bool mulPlanRadioBind(mulPlanRadio_t *radio,const mulRangingPlan_t *p) {
+ *radio=(mulPlanRadio_t){0};
+ if(mulRangingPlanValidate(p,NULL))return false;
+ *radio=(mulPlanRadio_t){.plan=p,.fingerprint=mulRangingPlanFingerprint(p)};
+ return true;
+}
+size_t mulPlanBroadcastEncodeBound(uint8_t *out,size_t capacity,const mulPlanRadio_t *radio,
+ unsigned slot,uint32_t cycle,uint64_t tx,const mulRelation_t *r) {
+ if(!radio->plan)return 0;
+ return mulMultiBroadcastEncodeIdentity(out,capacity,&radio->plan->broadcast,slot,cycle,tx,r,
+  MUL_PLAN_RADIO_VERSION,radio->fingerprint);
+}
+bool mulPlanBroadcastDecodeBound(const mulPlanRadio_t *radio,const uint8_t *frame,size_t n,mulMultiBroadcast_t *out) {
+ return radio->plan&&mulMultiBroadcastDecodeIdentity(&radio->plan->broadcast,frame,n,out,
+  MUL_PLAN_RADIO_VERSION,radio->fingerprint);
+}
 size_t mulPlanBroadcastEncode(uint8_t *out,size_t capacity,const mulRangingPlan_t *p,unsigned slot,uint32_t cycle,uint64_t tx,const mulRelation_t *r) {
- if(mulRangingPlanValidate(p,NULL))return 0;
- size_t n=mulMultiBroadcastEncode(out,capacity,&p->broadcast,slot,cycle,tx,r);
- if(n){out[34]=MUL_PLAN_RADIO_VERSION;putHash(out+36,mulRangingPlanFingerprint(p));}
- return n;
+ mulPlanRadio_t radio;
+ return mulPlanRadioBind(&radio,p)?mulPlanBroadcastEncodeBound(out,capacity,&radio,slot,cycle,tx,r):0;
 }
 bool mulPlanBroadcastDecode(const mulRangingPlan_t *p,const uint8_t *frame,size_t n,mulMultiBroadcast_t *out) {
- if(!frame||!out||mulRangingPlanValidate(p,NULL)||(n!=40&&n!=80)||frame[34]!=MUL_PLAN_RADIO_VERSION||hash(frame+36)!=mulRangingPlanFingerprint(p))return false;
- uint8_t base[MUL_MULTI_FOLLOWER_BYTES];memcpy(base,frame,n);base[34]=3;putHash(base+36,mulScheduleFingerprint(&p->broadcast));
- return mulMultiBroadcastDecode(&p->broadcast,base,n,out);
+ mulPlanRadio_t radio;
+ return mulPlanRadioBind(&radio,p)&&mulPlanBroadcastDecodeBound(&radio,frame,n,out);
 }
 bool mulPlanOperationNetwork(const mulRangingPlan_t *p,uint32_t cycle,unsigned index,mulNetwork_t *network) {
  mulRangingOperation_t op;if(!network||!mulRangingPlanOperation(p,cycle,index,&op))return false;

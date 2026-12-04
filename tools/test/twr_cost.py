@@ -79,8 +79,13 @@ def measure(path):
     for rlr, key in ((1, 40), (2, 50)):
         result[f'codec6_{rlr}rlr'] = {
             label: counts[key+stage] for stage, label in enumerate(
-                ('fingerprint', 'reference_decode', 'follower_encode'))
+                ('fingerprint', 'reference_decode', 'follower_encode',
+                 'activation', 'bound_reference_decode', 'bound_follower_encode')) if key+stage in counts
         }
+    if 44 in counts:
+        for key in (40, 50):
+            assert counts[key+4]+counts[key+5] < (counts[key+1]+counts[key+2])/4
+        assert counts[44] == counts[54] and counts[45] == counts[55]
     return result
 
 

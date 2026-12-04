@@ -4,10 +4,10 @@
 static void putHash(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint32_t getHash(const uint8_t *p){uint32_t v=0;for(unsigned i=0;i<4;i++)v|=(uint32_t)p[i]<<(8*i);return v;}
 static bool multi(const mulSchedule_t *s){return !mulScheduleValidate(s)&&s->profile>=MUL_PROFILE_MULTI;}
-size_t mulMultiBroadcastEncode(uint8_t *out,size_t capacity,const mulSchedule_t *s,unsigned slot,
- uint32_t cycle,uint64_t tx,const mulRelation_t *relation) {
+size_t mulMultiBroadcastEncodeIdentity(uint8_t *out,size_t capacity,const mulSchedule_t *s,unsigned slot,
+ uint32_t cycle,uint64_t tx,const mulRelation_t *relation,uint8_t version,uint32_t fingerprint) {
  size_t n=slot?MUL_MULTI_FOLLOWER_BYTES:MUL_MULTI_REFERENCE_BYTES;
- if(!out||!multi(s)||slot>=s->count||capacity<n||tx>MUL_TIMESTAMP_MASK||(slot&&!relation)||(!slot&&relation))return 0;
+ if(!out||slot>=s->count||capacity<n||tx>MUL_TIMESTAMP_MASK||(slot&&!relation)||(!slot&&relation))return 0;
  uint8_t base[MUL_RELATION_FRAME_LENGTH]={0};
  mulTestPacket_t p={.sequence=cycle,.txTimestamp=tx};mulNetwork_t pair;
  if(!mulSchedulePair(s,slot?slot:1,&pair))return 0;
@@ -19,14 +19,15 @@ size_t mulMultiBroadcastEncode(uint8_t *out,size_t capacity,const mulSchedule_t 
   if(!mulBroadcastDecodePeriodNetwork(&pair,base,sizeof(base),&check,&checked,s->profile==MUL_PROFILE_EXPERIMENTAL?s->periodMs:0))return 0;
  } else mulEncodeTestPacket(base,p.source,cycle,tx);
  memcpy(out,base,34);out[24]=slot?MUL_MULTI_FOLLOWER_TYPE:MUL_MULTI_REFERENCE_TYPE;
- out[34]=s->profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION;out[35]=(uint8_t)slot;putHash(out+36,mulScheduleFingerprint(s));
+ out[34]=version;out[35]=(uint8_t)slot;putHash(out+36,fingerprint);
  if(slot)memcpy(out+40,base+34,40);
  return n;
 }
-bool mulMultiBroadcastDecode(const mulSchedule_t *s,const uint8_t *frame,size_t n,mulMultiBroadcast_t *out) {
- if(!out||!frame||!multi(s)||(n!=MUL_MULTI_REFERENCE_BYTES&&n!=MUL_MULTI_FOLLOWER_BYTES))return false;
+bool mulMultiBroadcastDecodeIdentity(const mulSchedule_t *s,const uint8_t *frame,size_t n,mulMultiBroadcast_t *out,
+ uint8_t version,uint32_t fingerprint) {
+ if(!out||!frame||(n!=MUL_MULTI_REFERENCE_BYTES&&n!=MUL_MULTI_FOLLOWER_BYTES))return false;
  unsigned slot=frame[35];
- if(frame[34]!=(s->profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION)||slot>=s->count||getHash(frame+36)!=mulScheduleFingerprint(s)||
+ if(frame[34]!=version||slot>=s->count||getHash(frame+36)!=fingerprint||
     frame[24]!=(slot?MUL_MULTI_FOLLOWER_TYPE:MUL_MULTI_REFERENCE_TYPE)||n!=(slot?MUL_MULTI_FOLLOWER_BYTES:MUL_MULTI_REFERENCE_BYTES))return false;
  mulNetwork_t pair;if(!mulSchedulePair(s,slot?slot:1,&pair))return false;
  uint8_t base[MUL_RELATION_FRAME_LENGTH]={0};memcpy(base,frame,34);base[24]=slot?MUL_PACKET_CLOCK_BROADCAST:MUL_PACKET_TEST_BROADCAST;
@@ -36,6 +37,16 @@ bool mulMultiBroadcastDecode(const mulSchedule_t *s,const uint8_t *frame,size_t 
     memcmp(decoded.packet.source,pair.addresses[slot?1:0],8)||
     (slot&&decoded.relation.available&&decoded.relation.referenceSequence!=decoded.packet.sequence))return false;
  *out=decoded;return true;
+}
+size_t mulMultiBroadcastEncode(uint8_t *out,size_t capacity,const mulSchedule_t *s,unsigned slot,
+ uint32_t cycle,uint64_t tx,const mulRelation_t *relation) {
+ if(!multi(s))return 0;
+ return mulMultiBroadcastEncodeIdentity(out,capacity,s,slot,cycle,tx,relation,
+  s->profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION,mulScheduleFingerprint(s));
+}
+bool mulMultiBroadcastDecode(const mulSchedule_t *s,const uint8_t *frame,size_t n,mulMultiBroadcast_t *out) {
+ return multi(s)&&mulMultiBroadcastDecodeIdentity(s,frame,n,out,
+  s->profile==MUL_PROFILE_EXPERIMENTAL?3:MUL_MULTI_VERSION,mulScheduleFingerprint(s));
 }
 bool mulMultiTwrEncode(uint8_t out[MUL_MULTI_TWR_BYTES],const mulSchedule_t *s,unsigned window,const mulTwrPacket_t *p) {
  if(!out||!p||!multi(s))return false;
