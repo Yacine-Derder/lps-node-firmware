@@ -23,5 +23,36 @@ void _start(void){
   if(memcmp(frame,fast,90))failure++;
 #endif
  }
+ /* Physical codec-6 configurations, including the 134 follower at slot 1. */
+ for(unsigned count=1;count<=2;count++){
+  mulRangingPlan_t p={
+   .broadcast={.revision=1,.slotMs=5,.periodMs=100,.count=4,.profile=MUL_PROFILE_EXPERIMENTAL,
+    .ids={132,134,133,135},.txLeadUs=1000,.rxBudgetUs=2000,.airtimeUs=1000,.guard100us=1},
+   .kalmanBudgetMs=10,.twrWindowMs=30,.rlrCount=count,.rlrs={141,count==2?142:0},
+   .enabled=MUL_PLAN_AA|MUL_PLAN_FF|MUL_PLAN_AR,.replyMs=5,.policy=MUL_PLAN_TDMA
+  };
+  static const uint8_t initiators[]={132,132,132,133,133,134,132,132,133,133,134,134,135,135};
+  static const uint8_t responders[]={133,134,135,134,135,135,141,142,141,142,141,142,141,142};
+  for(unsigned cycle=0;cycle<6+4*count;cycle++){
+   mulRangingOperation_t op;
+   unsigned pair=cycle<6?cycle:6+(cycle-6)*2/count;
+   if(mulRangingPlanCount(&p,cycle)!=1||!mulRangingPlanOperation(&p,cycle,0,&op)||
+      op.initiator!=initiators[pair]||op.responder!=responders[pair]||
+      op.kind!=(cycle<3?MUL_PLAN_AA:cycle<6?MUL_PLAN_FF:MUL_PLAN_AR)||
+      op.startUs!=29100||op.pollUs!=33100||op.endUs!=59100)failure++;
+  }
+  unsigned key=40+(count-1)*10;
+  uint32_t expected=count==1?0xec2b4b2a:0xcd303f83;
+  uint8_t reference[80],follower[80];
+  mulMultiBroadcast_t decoded;
+  mulRelation_t relation={.version=2,.maxAgeMs=1000,.epoch=1,.referenceSequence=7,.period10ms=10};
+  costBegin(key);if(mulRangingPlanFingerprint(&p)!=expected)failure++;costEnd();
+  if(mulPlanBroadcastEncode(reference,sizeof(reference),&p,0,7,123,NULL)!=40)failure++;
+  costBegin(key+1);if(!mulPlanBroadcastDecode(&p,reference,40,&decoded))failure++;costEnd();
+  if(decoded.slot!=0||decoded.packet.sequence!=7||decoded.packet.source[0]!=132)failure++;
+  costBegin(key+2);if(mulPlanBroadcastEncode(follower,sizeof(follower),&p,1,7,319488123,&relation)!=80)failure++;costEnd();
+  if(!mulPlanBroadcastDecode(&p,follower,80,&decoded)||decoded.slot!=1||
+     decoded.packet.source[0]!=134||decoded.packet.txTimestamp!=319488123)failure++;
+ }
  costDone();for(;;){}
 }

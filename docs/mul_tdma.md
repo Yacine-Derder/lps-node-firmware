@@ -1003,3 +1003,35 @@ stack high-water, interrupt/service/SPI latency and physical ranging reliability
 remain unmeasured. The added exchange binding consumes32 B static RAM; no
 safety allocation or deadline has been reduced. The matching receiver core
 source pin does not require reflashing existing wire-compatible RLR/ESP firmware.
+
+### Codec-6 multi-RLR broadcast investigation
+
+The reported field comparison uses ALRs 132, 134, 133, 135 in that slot order.
+The one-RLR plan (EC2B4B2A) has 10 rotation entries. Adding 142 after 141
+(CD303F83) produces 14 entries by adding one AR exchange per ALR. AA and FF
+ordering, broadcast offsets, and the 29.1–59.1 ms reservation stay fixed.
+A reservation ends 40.9 ms before the next reference in the nominal plan.
+
+At a follower, broadcast-length RX bypasses previous-cycle reservation mapping.
+An active TWR exchange is cancelled and RX is rearmed before broadcast decode.
+The RF5 decoder checks the plan and then dispatches through the broadcast codec.
+A fresh reference runs clock Begin/Prior, reads TX_ANTD, aligns DX_TIME, validates
+writeback, builds the relation and payload, and checks lead again before arming.
+The full Kalman finish is deferred. The first follower has 5 ms from reference
+arrival and needs 1 ms lead at both checks.
+
+SL1 reason 1 is late before setup, 2 is a future target, 3 is DX_TIME readback,
+4 is payload encode, 5 is late after setup, and 6 is HPDWARN or TXPUTE. These
+all count as slot misses for an accepted new reference. Reasons 7 (RX age),
+8 (rejected frame), and 9 (old or duplicate) do not count as missed accepted
+slots. Reason 10 marks a pending clock observation and can still arm a beacon.
+Preparation failures count TWR reservation or turnaround diagnostics separately.
+Capture reason counts and hardware timestamp deltas together to distinguish CPU
+preparation, delayed IRQ dispatch, previous-owner cleanup, and radio setup failure.
+
+Run `python tools/test/twr_cost.py` with the optional Unicorn, Capstone and
+pyelftools environment. The exact field plans execute 20,543 vs 23,929 Thumb
+instructions for canonical fingerprint computation, 28,815 vs 32,248 for
+reference decode, and 28,984 vs 32,417 for follower encode on the baseline fixture.
+This establishes extra work on the 5 ms path and does not establish which
+decision caused the physical misses. The emulator excludes SPI and IRQ timing.

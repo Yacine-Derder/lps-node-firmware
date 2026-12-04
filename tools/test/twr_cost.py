@@ -74,8 +74,14 @@ def measure(path):
         assert len({counts[k*10+5] for k in range(4)}) == 1
         assert all(counts[k*10+4] < counts[k*10+1]/4 and
                    counts[k*10+5] < counts[k*10+2]/4 for k in range(4))
-    return {f'{3+k//2}alr_ff_{k%2}': {label: counts[k*10+stage]
+    result = {f'{3+k//2}alr_ff_{k%2}': {label: counts[k*10+stage]
             for stage, label in enumerate(('fingerprint', 'encode', 'decode', 'bind', 'bound_encode', 'bound_decode')) if k*10+stage in counts} for k in range(4)}
+    for rlr, key in ((1, 40), (2, 50)):
+        result[f'codec6_{rlr}rlr'] = {
+            label: counts[key+stage] for stage, label in enumerate(
+                ('fingerprint', 'reference_decode', 'follower_encode'))
+        }
+    return result
 
 
 def main():
