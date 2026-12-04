@@ -36,10 +36,17 @@ def records(lines):
             row = dict(cycle=cycle, local=int(local, 16), event=event, why=why,
                        initiator=initiator, responder=responder, lost=int(lost), times=pieces)
             if event == 1:
-                row['rx_to_arm_us'] = delta(pieces[5], pieces[0]) / DTU_US if why == 0 else None
-                row['first_check_lead_us'] = delta(pieces[6], pieces[3]) / DTU_US if why == 0 else None
-                row['prepared_lead_us'] = delta(pieces[6], pieces[4]) / DTU_US if why == 0 else None
-                row['required_lead_us'] = pieces[7] / DTU_US
+                # Each failure reason records only the timestamps it reached.
+                setup = why in (0, 5, 6, 10)
+                checked = setup or why in (1, 2, 3, 4)
+                armed = why in (0, 6, 10)
+                row['rx_to_dispatch_us'] = delta(pieces[1], pieces[0]) / DTU_US if checked or why == 7 else None
+                row['dispatch_to_decode_us'] = delta(pieces[2], pieces[1]) / DTU_US
+                row['decode_to_check_us'] = delta(pieces[3], pieces[2]) / DTU_US if checked else None
+                row['rx_to_arm_us'] = delta(pieces[5], pieces[0]) / DTU_US if armed else None
+                row['first_check_lead_us'] = delta(pieces[6], pieces[3]) / DTU_US if checked else None
+                row['prepared_lead_us'] = delta(pieces[6], pieces[4]) / DTU_US if setup else None
+                row['required_lead_us'] = pieces[7] / DTU_US if checked else None
             elif event == 2 and why <= 1:
                 row['tx_error_dtu'] = delta(pieces[1], pieces[0])
             elif event == 3 and why == 0:
