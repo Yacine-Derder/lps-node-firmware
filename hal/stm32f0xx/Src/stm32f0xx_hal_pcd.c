@@ -1079,24 +1079,22 @@ PCD_StateTypeDef HAL_PCD_GetState(PCD_HandleTypeDef *hpcd)
   */
 void PCD_WritePMA(USB_TypeDef  *USBx, uint8_t *pbUsrBuf, uint16_t wPMABufAddr, uint16_t wNBytes)
 {
-  uint32_t n = (wNBytes + 1) >> 1;
-  uint32_t i;
-  uint16_t temp1, temp2;
-  __IO uint16_t *pdwVal;
-  pdwVal = (__IO uint16_t *)(wPMABufAddr + (uint32_t)USBx + 0x400);
+  __IO uint16_t *pma = (__IO uint16_t *)(wPMABufAddr + (uint32_t)USBx + 0x400);
 
-  for (i = n; i != 0; i--)
+  while (wNBytes >= 2)
   {
-    temp1 = (uint16_t) * pbUsrBuf;
-    pbUsrBuf++;
-    temp2 = temp1 | (uint16_t) * pbUsrBuf << 8;
-    *pdwVal++ = temp2;
-    pbUsrBuf++;
+    *pma++ = (uint16_t)pbUsrBuf[0] | ((uint16_t)pbUsrBuf[1] << 8);
+    pbUsrBuf += 2;
+    wNBytes -= 2;
+  }
+  if (wNBytes != 0)
+  {
+    *pma = *pbUsrBuf;
   }
 }
 
 /**
-  * @brief Copy a buffer from user memory area to packet memory area (PMA)
+  * @brief Copy a buffer from packet memory area (PMA) to user memory
   * @param   USBx: USB peripheral instance register address.
   * @param   pbUsrBuf    = pointer to user memory area.
   * @param   wPMABufAddr: address into PMA.
@@ -1105,14 +1103,19 @@ void PCD_WritePMA(USB_TypeDef  *USBx, uint8_t *pbUsrBuf, uint16_t wPMABufAddr, u
   */
 void PCD_ReadPMA(USB_TypeDef  *USBx, uint8_t *pbUsrBuf, uint16_t wPMABufAddr, uint16_t wNBytes)
 {
-  uint32_t n = (wNBytes + 1) >> 1;
-  uint32_t i;
-  __IO uint16_t *pdwVal;
-  pdwVal = (__IO uint16_t *)(wPMABufAddr + (uint32_t)USBx + 0x400);
-  for (i = n; i != 0; i--)
+  __IO uint16_t *pma = (__IO uint16_t *)(wPMABufAddr + (uint32_t)USBx + 0x400);
+
+  /* PMA requires halfword access. The caller's byte buffer may be unaligned. */
+  while (wNBytes >= 2)
   {
-    *(uint16_t*)pbUsrBuf++ = *pdwVal++;
-    pbUsrBuf++;
+    uint16_t word = *pma++;
+    *pbUsrBuf++ = (uint8_t)word;
+    *pbUsrBuf++ = (uint8_t)(word >> 8);
+    wNBytes -= 2;
+  }
+  if (wNBytes != 0)
+  {
+    *pbUsrBuf = (uint8_t)*pma;
   }
 }
 

@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ master ]
+    branches: [ main, master ]
   pull_request:
-    branches: [ master ]
+    branches: [ main, master ]
   schedule:
     - cron:  '30 16 * * 3'
   workflow_dispatch:
@@ -67,9 +67,15 @@ jobs:
           - name: default
             artifact: lps-node-firmware
             extra_cflags: ''
+            makefile: Makefile
           - name: long range
             artifact: lps-node-firmware-long-range
             extra_cflags: -DLPS_LONGER_RANGE
+            makefile: Makefile
+          - name: stationary audit
+            artifact: lps-node-firmware-stationary-audit
+            extra_cflags: -DMUL_RANGING_AUDIT=1
+            makefile: profiles/stationary-ch5.mk
 
     steps:
     - name: Install toolchain
@@ -77,7 +83,8 @@ jobs:
         apt-get update
         apt-get install -y --no-install-recommends \
           ca-certificates git make python3 \
-          gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+          gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi \
+          python3-unicorn python3-pyelftools
 
     - uses: actions/checkout@v7
       with:
@@ -87,10 +94,13 @@ jobs:
       run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
     - name: Build
-      run: ./tools/build/make "EXTRA_CFLAGS=${{ matrix.extra_cflags }}"
+      run: ./tools/build/make -f "${{ matrix.makefile }}" "EXTRA_CFLAGS=${{ matrix.extra_cflags }}"
 
     - name: Check linked image layout
       run: python3 tools/test/check_mul_image.py bin/lps-node-firmware.elf
+
+    - name: Exercise USB control and bulk endpoints
+      run: python3 tools/test/usb_cdc_irq.py bin/lps-node-firmware.elf
 
     - name: Upload firmware
       uses: actions/upload-artifact@v7

@@ -118,7 +118,7 @@ four-line SL1 record can cost four times as much as a single line, and several
 SL1 records can arrive within one radio exchange. Drain rate and burst
 headroom depend on USB and host service.
 
-The corrected GCC 13.2.1 stationary audit image uses 130,632/131,072 bytes of Flash and
+The corrected GCC 13.2.1 stationary audit image uses 130,688/131,072 bytes of Flash and
 15,588/16,384 bytes of RAM including stack reservations. Against the same
 baseline profile, it uses 624 additional bytes of RAM. USB-only link-time
 optimization fits both stationary variants within Flash. In the audit ELF the
@@ -209,13 +209,45 @@ allowed it to return and arm OUT. The corrected ELF does the same with a
 typed static CDC object at `0x20002cc4`. The image checker now verifies the
 object's final alignment and RAM bounds. LTO, both telemetry queues, and the
 existing USB descriptor, endpoint, and interrupt configuration are retained.
-The corrected image still requires hardware validation.
+The operator subsequently confirmed enumeration and the `cdc_acm` bind on
+ALR135 with that fix. Serial communication still failed.
+
+## USB serial regression after enumeration
+
+The stationary audit ELF at `7a201a4` puts `UserRxBufferFS` at the odd address
+`0x20000599`. Its `PCD_ReadPMA` uses a halfword store into that byte buffer.
+In the linked-firmware test, the first bulk OUT packet carrying
+`:status\r\n` reaches the USB interrupt and faults at `0x08009e4c` before
+the CDC receive callback. The `1eeb373` ELF places the buffer at
+`0x20000a20`, where the same store happens to be aligned. Both older copies
+also write one extra RAM byte for odd-length packets.
+
+USB initialization precedes the EEPROM and radio startup work, so enumeration
+alone cannot show that the main loop or UWB task started. On Cortex-M0 the
+fault in the USB interrupt enters the non-returning HardFault handler. Main
+and UWB task execution cannot continue after that point, which explains the
+silent console and subsequent unserviced transfers. The linked test
+acknowledges `SET_LINE_CODING` and the DTR/RTS masks `1 → 3 → 1` on EP0
+before sending any bulk OUT, including on `7a201a4`. The reported standalone
+RTS-clear `EPIPE` has not been reproduced offline. Capture the request
+sequence if it recurs on the corrected image.
+
+The PMA driver now uses aligned halfword accesses on the USB peripheral side
+and byte accesses on the RAM side. It copies the exact byte count, including an
+odd final byte in either direction. The USB descriptors, endpoint layout,
+FreeRTOS queues, and MR1/SL1 telemetry are unchanged. The offline test runs the
+linked `USB_IRQHandler` against a model of STM32 endpoint registers and PMA.
+It checks address and configuration setup, line coding, DTR and RTS changes,
+bulk OUT, and a bulk IN reply staged by SOF from the real FreeRTOS TX queue.
+Run it with `python3 tools/test/usb_cdc_irq.py bin/lps-node-firmware.elf`
+using Unicorn and pyelftools. This model does not boot the scheduler or
+exercise a physical USB controller.
 
 ## P0 six-robot hardware validation after approval
 
-1. Build from the revision containing the typed CDC storage fix and archive
-   the exact stationary audit image. Discard deployment copies built from
-   `472e090`. Use the same command
+1. Build from the revision containing both USB fixes and archive the exact
+   stationary audit image. Replace deployment copies built from `472e090`
+   and `7a201a4`. Use the same command
    with `EXTRA_CFLAGS=-DMUL_RANGING_AUDIT=0` for the audit-off control. Archive
    each artifact before the next build.
 
@@ -248,8 +280,34 @@ The corrected image still requires hardware validation.
    `/dev/ttyACM*` for ALR135, with no configuration timeout. Open that
    device in the existing serial terminal and send newline-terminated
    `:status`, `:cfg show`, `:plan show`, and `:cal show`. Require a
-   response to each. Repeat the checks after unplugging and reconnecting USB
-   and after a power cycle. If any check fails, save the kernel log and
+   response to each. Test both DTR/RTS combinations from clean connections,
+   with DTR enabled in both. The following probe uses pyserial with hardware
+   flow control disabled. Run it once with the final argument `0` and once
+   with `1`, reconnecting USB between runs. Substitute the device node
+   created for ALR135.
+
+   ```sh
+   python3 - /dev/ttyACM0 0 <<'PY'
+   import sys, time
+   import serial
+   port = serial.Serial(baudrate=115200, timeout=0.25, write_timeout=2,
+                        rtscts=False, dsrdtr=False)
+   port.port = sys.argv[1]
+   port.dtr = True
+   port.rts = bool(int(sys.argv[2]))
+   with port:
+       port.write(b":status\r\n")
+       reply, deadline = b"", time.monotonic() + 3
+       while b"RF requested=" not in reply and time.monotonic() < deadline:
+           reply += port.readline()
+       print(reply.decode(errors="replace"))
+       assert b"BOOT mode=5 addr=0x87" in reply and b"RF requested=0 running=0" in reply
+   PY
+   ```
+
+   Require the same results after a power cycle. If either open or write fails
+   or the command receives no response, retain the kernel log and, if
+   available, a USB trace started before opening the port. Then
    restore only ALR135 with the known-good `1eeb373` DFU using the same
    DFU command with its file path. Verify rollback enumeration before
    considering the other ALRs.
