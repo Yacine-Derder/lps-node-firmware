@@ -8,10 +8,12 @@ import subprocess
 
 def inspect(path):
     symbols = {}
+    addresses = {}
     for line in subprocess.check_output(['arm-none-eabi-nm', '-S', '--defined-only', str(path)], text=True).splitlines():
         fields = line.split()
         if len(fields) == 4:
             symbols[fields[3]] = int(fields[1], 16)
+            addresses[fields[3]] = int(fields[0], 16)
     removed = ('uwbTwrAnchorAlgorithm', 'uwbTwrTagAlgorithm', 'uwbSnifferAlgorithm',
                'uwbTdoa2Algorithm', 'uwbTdoa3Algorithm', 'uwbTdoa3ClockWorkspace',
                'modeState', 'productionTestsRun', 'cfgSetBinaryMode', 'cfgIsBinaryMode',
@@ -44,8 +46,19 @@ def inspect(path):
     for name in ('.data', '.bss', '._heap', '._stack'):
         size, address = sections[name]
         assert 0x20000000 <= address <= address + size <= 0x20004000, f'RAM overflow: {name}'
+    # The CDC class casts pClassData to a structure with 32-bit fields.
+    # Its actual address can change with LTO and the build profile.
+    cdc_storage = [name for name in symbols if name.split('.')[0] == 'usbCdcClassData']
+    assert len(cdc_storage) == 1, 'missing typed USB CDC class storage'
+    cdc_address = addresses[cdc_storage[0]]
+    cdc_size = symbols[cdc_storage[0]]
+    bss_size, bss_address = sections['.bss']
+    assert cdc_address % 4 == 0, 'USB CDC class storage must be word-aligned'
+    assert cdc_size == 540, 'unexpected USB CDC class storage size'
+    assert bss_address <= cdc_address <= bss_address + bss_size - cdc_size, 'USB CDC class storage outside .bss'
     return dict(flash_bytes=flash, flash_free_bytes=0x08020000-flash_origin-flash,
                 ram_bytes_including_linker_stack=ram, ram_free_bytes=16384-ram,
+                usb_cdc_class_storage_address=f'0x{cdc_address:08x}',
                 clock_workspace_bytes=symbols['workspace'], stock_modes_linked=False)
 
 

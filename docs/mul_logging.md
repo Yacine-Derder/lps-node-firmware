@@ -118,7 +118,7 @@ four-line SL1 record can cost four times as much as a single line, and several
 SL1 records can arrive within one radio exchange. Drain rate and burst
 headroom depend on USB and host service.
 
-The GCC 13.2.1 stationary audit image uses 130,704/131,072 bytes of Flash and
+The corrected GCC 13.2.1 stationary audit image uses 130,632/131,072 bytes of Flash and
 15,588/16,384 bytes of RAM including stack reservations. Against the same
 baseline profile, it uses 624 additional bytes of RAM. USB-only link-time
 optimization fits both stationary variants within Flash. In the audit ELF the
@@ -184,9 +184,38 @@ includes log filtering/backpressure/overflow/maximum atomic line, persistent
 migration and interrupted writes, RF-live no-write/no-restart, identical
 broadcast bytes and complete Kalman state at quiet/normal/debug.
 
+## USB enumeration regression in `472e090`
+
+On ALR135, the operator reported that Linux read the VID/PID and product string
+but timed out during `SET_CONFIGURATION` and created no CDC ACM device. The
+known-good `1eeb373` rollback restored enumeration and retained plan
+`CD303F83` and calibration.
+
+The P0 build enabled LTO on the USB device library, PCD driver, and board
+glue. Its linked image placed the CDC allocator's byte array at
+`0x20002cc3`. The previous audit image happened to place it at the aligned
+address `0x200004d0`. After `SET_CONFIGURATION` opens the class endpoints,
+`CDC_Init_FS` uses `pClassData` as a `USBD_CDC_HandleTypeDef`. The failed
+image's first word store at `0x08001da4` targets `0x20002ecb`. Cortex-M0
+requires natural alignment for this store. The fault prevents the class
+from returning to the USB core to acknowledge the request on EP0.
+
+An offline Cortex-M0 instruction run used the linked `USBD_SetClassConfig`
+and real class callbacks, with the endpoint hardware calls stubbed and
+natural alignment enforced. The known-good image returned `USBD_OK` and
+armed OUT. The failed image stopped at the unaligned store. Redirecting only
+its class-data address to the adjacent aligned address in the emulator
+allowed it to return and arm OUT. The corrected ELF does the same with a
+typed static CDC object at `0x20002cc4`. The image checker now verifies the
+object's final alignment and RAM bounds. LTO, both telemetry queues, and the
+existing USB descriptor, endpoint, and interrupt configuration are retained.
+The corrected image still requires hardware validation.
+
 ## P0 six-robot hardware validation after approval
 
-1. Build and archive the exact stationary audit image. Use the same command
+1. Build from the revision containing the typed CDC storage fix and archive
+   the exact stationary audit image. Discard deployment copies built from
+   `472e090`. Use the same command
    with `EXTRA_CFLAGS=-DMUL_RANGING_AUDIT=0` for the audit-off control. Archive
    each artifact before the next build.
 
@@ -213,8 +242,20 @@ broadcast bytes and complete Kalman state at quiet/normal/debug.
    dfu-util -d 0483:df11 -a 0 -D bin/alr-p0-audit.dfu -s :leave
    ```
 
-   Verify the device remains RF off after restart and compare the readback.
-   Retain the experiment's codec 6 plan `CD303F83`, calibration, PHY and IDs.
+   Validate ALR135 alone before flashing any other ALR. After restart, use
+   `lsusb -d 0483:5740` and a live kernel log (`journalctl -kf`). Require
+   the Bitcraze product identification, a `cdc_acm` bind and a resulting
+   `/dev/ttyACM*` for ALR135, with no configuration timeout. Open that
+   device in the existing serial terminal and send newline-terminated
+   `:status`, `:cfg show`, `:plan show`, and `:cal show`. Require a
+   response to each. Repeat the checks after unplugging and reconnecting USB
+   and after a power cycle. If any check fails, save the kernel log and
+   restore only ALR135 with the known-good `1eeb373` DFU using the same
+   DFU command with its file path. Verify rollback enumeration before
+   considering the other ALRs.
+
+   Verify RF remains off after restart and compare the readback. Retain
+   codec 6 plan `CD303F83`, calibration, PHY and IDs.
    Verify the 100 ms reference cycle, slots 0/5/10/15 ms in order
    132/134/133/135, nominal POLL at 33.1 ms and 5 ms reply interval. Leave the
    RLR and ESP firmware in place. Use the same per-device procedure with the

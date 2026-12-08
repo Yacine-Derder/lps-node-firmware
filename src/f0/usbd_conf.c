@@ -496,15 +496,18 @@ void  USBD_LL_Delay (uint32_t Delay)
   HAL_Delay(Delay);
 }
 
+/* The CDC stack casts pClassData to this type and accesses word fields.
+ * A byte array can land at an unaligned address when LTO lays out .bss. */
+static USBD_CDC_HandleTypeDef usbCdcClassData;
+
 /**
-  * @brief  static single allocation.
-  * @param  size: size of allocated memory
-  * @retval None
+  * @brief  Return the static CDC class state.
+  * @param  size: requested size in bytes
+  * @retval Class storage, or NULL when the request exceeds its size
   */
 void *USBD_static_malloc(uint32_t size)
 {
-  static uint8_t mem[sizeof(USBD_CDC_HandleTypeDef)];
-  return mem;
+  return size <= sizeof(usbCdcClassData) ? &usbCdcClassData : NULL;
 }
 
 /**

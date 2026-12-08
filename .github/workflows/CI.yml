@@ -89,6 +89,9 @@ jobs:
     - name: Build
       run: ./tools/build/make "EXTRA_CFLAGS=${{ matrix.extra_cflags }}"
 
+    - name: Check linked image layout
+      run: python3 tools/test/check_mul_image.py bin/lps-node-firmware.elf
+
     - name: Upload firmware
       uses: actions/upload-artifact@v7
       with:
