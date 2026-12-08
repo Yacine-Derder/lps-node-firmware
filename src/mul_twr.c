@@ -221,11 +221,16 @@ void mulTwrCancel(mulTwr_t *twr, dwDevice_t *dev, const char *reason, bool inval
     twr->delayValid = false;
   }
   if (wasActive) {
+#if MUL_RANGING_AUDIT
+    uint64_t irqStatus=mulDecodeTimestamp(dev->sysstatus);
+#else
+    const uint64_t irqStatus=0; (void)irqStatus;
+#endif
     dwIdle(dev);
     clearErrors(dev);
     mulRxRearm(dev);
     mulAlrTiming(4,twr->id,twr->planned?plannedSession.op.initiator:0,
-      twr->planned?plannedSession.op.responder:0,2,hardwareNow(dev),twr->deadline,twr->stage,0);
+      twr->planned?plannedSession.op.responder:0,2,hardwareNow(dev),twr->deadline,twr->stage,irqStatus);
     mulLogCount(logTwrFail);
     mulLogRecord_t r={.cycle=twr->id,.event=9,.reason=reason?reason:"broadcast_priority"};
     if(geometryRange(twr))rangeMetadata(&r,twr,hardwareNow(dev));
@@ -300,7 +305,13 @@ static bool sendPacket(mulTwr_t *twr, dwDevice_t *dev, mulTwrType_t type, uint64
   twr->txPending = true;
   twr->deadline = mulTimestampMask(twr->expectedTx + stepMs(twr)*MUL_TWR_DTU_PER_MS);
   dwStartTransmit(dev);
-  if (dwSpiRead16(dev, SYS_STATUS, 3) & 0x0408) {
+  uint16_t status=dwSpiRead16(dev,SYS_STATUS,3);
+  if (status & 0x0408) {
+#if MUL_RANGING_AUDIT
+    if(twr->planned&&mulAuditPair(plannedSession.op.initiator,plannedSession.op.responder))
+      mulAlrTiming(6,twr->id,plannedSession.op.initiator,plannedSession.op.responder,3,
+        raw.full,configured,status,type);
+#endif
     mulTwrCancel(twr, dev, "delayed_start", false);
     return false;
   }
@@ -364,6 +375,20 @@ static void logSuccess(const mulTwr_t *twr, mulAlrRole_t role, dwDevice_t *dev)
   mulLogPush(&r);
 }
 
+#if MUL_RANGING_AUDIT
+static __attribute__((noinline)) void auditRx(const mulTwr_t *twr,dwDevice_t *dev,
+ unsigned stage,uint64_t raw) {
+ if(!twr->planned||mulLogLevel()!=mulLogDebug||
+    !mulAuditPair(plannedSession.op.initiator,plannedSession.op.responder))return;
+ uint8_t first[4];
+ dwSpiRead(dev,RX_TIME,5,first,sizeof(first)); // FP_INDEX followed by FP_AMPL1.
+ uint32_t quality=(uint32_t)first[0]|(uint32_t)first[1]<<8|
+                  (uint32_t)first[2]<<16|(uint32_t)first[3]<<24;
+ mulAlrTimingRecord(4,twr->id,plannedSession.op.initiator,plannedSession.op.responder,4,
+                   raw,mulDecodeTimestamp(dev->sysstatus),quality,stage);
+}
+#endif
+
 bool mulTwrOnEvent(mulTwr_t *twr, dwDevice_t *dev, uwbEvent_t event, mulAlrRole_t role,
   uint32_t sequence, uint64_t origin, uint64_t referenceOrigin, uint64_t epoch, uint32_t nowMs)
 {
@@ -415,8 +440,12 @@ bool mulTwrOnEvent(mulTwr_t *twr, dwDevice_t *dev, uwbEvent_t event, mulAlrRole_
   if (event == eventPacketSent && twr->txPending) {
     dwTime_t actual = {.full=0};
     dwGetTransmitTimestamp(dev, &actual);
-    if(twr->planned&&twr->stage==mulTwrPoll)mulAlrTiming(7,twr->id,plannedSession.op.initiator,plannedSession.op.responder,mulTimestampMask(actual.full)!=twr->expectedTx,
-      twr->expectedTx,mulTimestampMask(actual.full),0,0);
+    if(twr->planned&&(twr->stage==mulTwrPoll
+#if MUL_RANGING_AUDIT
+        ||mulAuditPair(plannedSession.op.initiator,plannedSession.op.responder)
+#endif
+        ))mulAlrTiming(7,twr->id,plannedSession.op.initiator,plannedSession.op.responder,mulTimestampMask(actual.full)!=twr->expectedTx,
+      twr->expectedTx,mulTimestampMask(actual.full),MUL_RANGING_AUDIT?twr->stage:0,0);
     if (mulTimestampMask(actual.full) != twr->expectedTx) {
       mulTwrCancel(twr, dev, "tx_stamp", true);
       return true;
@@ -495,6 +524,9 @@ bool mulTwrOnEvent(mulTwr_t *twr, dwDevice_t *dev, uwbEvent_t event, mulAlrRole_
     // rounded upwards. Neither callback delay nor RESULT delivery can re-date it.
     // Commit acquisition time only after RESULT, backdated from stored P2.
     TRACE(twr,mulAaRx,packet.type,0,rx.full);
+#if MUL_RANGING_AUDIT
+    auditRx(twr,dev,packet.type,rx.full);
+#endif
     twr->stamps[0] = packet.stamps[0];
     twr->stamps[1] = capture.corrected; twr->power[0]=capture.power;
     sendPacket(twr, dev, mulTwrResponse, mulTimestampMask(rx.full+replyMs(twr)*MUL_TWR_DTU_PER_MS));
@@ -510,6 +542,9 @@ bool mulTwrOnEvent(mulTwr_t *twr, dwDevice_t *dev, uwbEvent_t event, mulAlrRole_
     return true;
   }
   TRACE(twr,mulAaRx,packet.type,0,rx.full);
+#if MUL_RANGING_AUDIT
+  if(packet.type<=mulTwrFinal)auditRx(twr,dev,packet.type,rx.full);
+#endif
   if (packet.type == mulTwrResponse) {
     if (!intervalReply(packet.stamps[2],packet.stamps[1],replyMs(twr))) {
       mulTwrCancel(twr, dev, "response_interval", true);

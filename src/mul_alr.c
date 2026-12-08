@@ -744,6 +744,14 @@ static uint32_t plannedReferenceService(dwDevice_t *dev,bool start) {
    servedOperations|=bit;
    if(ranging.active)mulTwrCancel(&ranging,dev,"reservation_turnaround",false);
    int follower=mulScheduleIndex(schedule,op.responder);
+#if MUL_RANGING_AUDIT
+   if(op.initiator==source[0] && op.kind==MUL_PLAN_AA && mulAuditPair(op.initiator,op.responder)) {
+    unsigned reasons=(follower<=0||!(followerSeen&(1u<<follower))) |
+      ((phase>=(int64_t)((uint64_t)op.pollUs*MUL_DTU_PER_MS/1000)-(int64_t)minimumLeadDtu())<<1);
+    mulAlrTiming(4,pendingSequence,op.initiator,op.responder,3,phase,
+      op.pollUs,reasons,index);
+   }
+#endif
    if(op.initiator==source[0]&&(op.kind==MUL_PLAN_AR||(follower>0&&(followerSeen&(1u<<follower))))&&
       phase<(int64_t)((uint64_t)op.pollUs*MUL_DTU_PER_MS/1000)-(int64_t)minimumLeadDtu()&&
       mulTwrConfigurePlanBound(&ranging,&planRadio,pendingSequence,index)){ranging.epoch=followerClock.epoch;mulTwrStart(&ranging,dev,pendingSequence,pendingTimestamp);}

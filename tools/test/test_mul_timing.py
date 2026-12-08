@@ -34,3 +34,18 @@ class Timing(unittest.TestCase):
         self.assertAlmostEqual(rows[0]['software_prepare_us'],200/timing.DTU_US)
         self.assertAlmostEqual(rows[1]['configured_lead_us'],99999500/timing.DTU_US)
         self.assertEqual(rows[2]['poll_error_dtu'],0)
+
+    def test_ranging_audit_status_and_stage(self):
+        rows = list(timing.records(
+            event(20,4,3,[100,33100,3,0,0,0,0,0])
+            + event(20,4,4,[900,0x4400,0x56781234,0x10,0,0,0,0])
+            + event(20,6,3,[1000,500,0x408,0x11,0,0,0,0])
+            + event(20,7,0,[1000,1000,0x11,0,0,0,0,0])))
+        self.assertTrue(rows[0]['follower_unseen'] and rows[0]['insufficient_lead'])
+        self.assertEqual(rows[1]['raw_rx_dtu'],900)
+        self.assertTrue(rows[1]['lde_done'])
+        self.assertEqual(rows[1]['first_path_index'],0x1234)
+        self.assertEqual(rows[1]['first_path_amplitude1'],0x5678)
+        self.assertEqual(rows[2]['warning_status'],0x408)
+        self.assertEqual(rows[3]['stage'],0x11)
+        self.assertEqual(rows[3]['tx_error_dtu'],0)

@@ -736,7 +736,7 @@ void test_timingRingOverflowPreservesFifoAndRadioState(void) {
 #if MUL_SLOT_TRACE
  setUp();slotDrain();slotLines[0]=0;
  bool wasStarted=started;unsigned mode=radio.deviceMode;
- for(unsigned i=0;i<6;i++)mulAlrTiming(3,100+i,132,133,0,i,i+1,0,0);
+ for(unsigned i=0;i<6;i++)mulAlrTiming(5,100+i,132,133,0,i,i+1,0,0);
  TEST_ASSERT_EQUAL(wasStarted,started);TEST_ASSERT_EQUAL(mode,radio.deviceMode);
  slotDrain();TEST_ASSERT_NOT_NULL(strstr(slotLines,"c=100 "));TEST_ASSERT_NOT_NULL(strstr(slotLines,"c=103 "));
  TEST_ASSERT_NULL(strstr(slotLines,"c=104 "));TEST_ASSERT_NULL(strstr(slotLines,"c=105 "));
@@ -811,4 +811,48 @@ void test_codec6FirstFollowerTurnsAtFiveMsAndRebindsOnRadioInit(void) {
 #endif
   }
  }
+}
+
+void test_rangingAuditCapturesTheAcceptedPollBeforeReply(void) {
+#if MUL_RANGING_AUDIT
+ mulRangingPlan_t plan;
+ slotPlan(&plan,5,135);
+ mulRangingPlanTdma(&plan);
+ plan.broadcast.count=4;
+ plan.broadcast.ids[1]=134;plan.broadcast.ids[2]=133;plan.broadcast.ids[3]=135;
+ plan.broadcast.periodMs=100;plan.replyMs=5;plan.twrWindowMs=30;
+ plan.enabled|=MUL_PLAN_FF;plan.rlrCount=2;plan.rlrs[1]=142;
+ nodeConfig.mulSchedule=plan.broadcast;nodeConfig.mulPlan=&plan;
+ TEST_ASSERT_EQUAL_HEX32(0xcd303f83,mulRangingPlanFingerprint(&plan));
+ mulAlrAlgorithm.init(&nodeConfig,&radio);
+ mulLogSetLevel(mulLogDebug);
+ uint64_t ref=2*100*63897600ULL;
+ slotReference(&plan,2,ref,63897600);
+ TEST_ASSERT_TRUE(started);
+ systemTime=mulDecodeTimestamp(registers[TX_TIME])+63897600;
+ registers[SYS_STATUS][0]=1<<TXFRS_BIT;dwHandleInterrupt(&radio);
+ slotDrain();slotLines[0]=0;
+ mulRangingOperation_t op;
+ TEST_ASSERT_TRUE(mulRangingPlanOperation(&plan,2,0,&op));
+ uint64_t poll=ref+(uint64_t)op.pollUs*638976/10;
+ mulTwrPacket_t packet={.type=mulTwrPoll,.id=2,.txTimestamp=poll};
+ packet.stamps[0]=poll;
+ TEST_ASSERT_TRUE(mulPlanTwrEncode(registers[RX_BUFFER],&plan,0,&packet));
+ registers[RX_FINFO][0]=MUL_MULTI_TWR_BYTES+2;
+ mulEncodeTimestamp(registers[RX_TIME],poll+1024);
+ registers[RX_TIME][5]=0x34;registers[RX_TIME][6]=0x12;
+ registers[RX_TIME][7]=0x78;registers[RX_TIME][8]=0x56;
+ systemTime=poll+63897600;
+ registers[SYS_STATUS][1]=(1<<(RXFCG_BIT-8))|(1<<(LDEDONE_BIT-8));
+ dwHandleInterrupt(&radio);
+ TEST_ASSERT_TRUE(started);
+ mulTwrPacket_t response;
+ TEST_ASSERT_TRUE(mulPlanTwrDecode(&plan,2,0,registers[TX_BUFFER],MUL_MULTI_TWR_BYTES,&response));
+ TEST_ASSERT_EQUAL(mulTwrResponse,response.type);
+ slotDrain();
+ TEST_ASSERT_NOT_NULL(strstr(slotLines,"e=4 i=132 j=135 k=0"));
+ TEST_ASSERT_NOT_NULL(strstr(slotLines,"b=0000004400 w=4"));
+ TEST_ASSERT_NOT_NULL(strstr(slotLines,"a=0056781234 b=0000000010 w=4"));
+ mulLogSetLevel(mulLogNormal);
+#endif
 }

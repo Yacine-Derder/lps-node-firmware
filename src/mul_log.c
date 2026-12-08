@@ -26,7 +26,11 @@ void mulLogTimingCount(unsigned event,unsigned why){
  if(event==3&&why<=2)mulLogCount(logKalman+why);
  if((event==5||event==6)&&why)mulLogCount(logPrepFail);
 }
-static bool wanted(const mulLogRecord_t *r){return r->event==9||r->event==11||level>=((r->event==8||r->event==10)?mulLogNormal:mulLogDebug);}
+static bool wanted(const mulLogRecord_t *r){
+#if MUL_RANGING_AUDIT
+ if(r->event==8||r->event==9)return false;
+#endif
+ return r->event==9||r->event==11||level>=((r->event==8||r->event==10)?mulLogNormal:mulLogDebug);}
 void mulLogPush(const mulLogRecord_t *r){
  if(!wanted(r))return;
  taskENTER_CRITICAL();
@@ -58,7 +62,7 @@ void mulLogPoll(bool (*write)(const char *,unsigned)){
   return;
  }
  mulLogRecord_t *r=&pending;
- if(r->event>=10&&part) {
+ if(r->event>=10&&(part||MUL_RANGING_AUDIT)) {
   uint64_t stamp=r->t[2],epoch=r->t[3];bool ok=r->event==10;
   n=snprintf(line,sizeof(line),"MR1 c=%" PRIu32 " i=%u j=%u l=%u t=%02X%08" PRIX32 " e=%08" PRIX32 "%08" PRIX32 " p=%08" PRIX32 " b=%u s=%u",
    r->cycle,r->initiator,r->responder,r->local,(unsigned)(stamp>>32),(uint32_t)stamp,
@@ -68,19 +72,22 @@ void mulLogPoll(bool (*write)(const char *,unsigned)){
    else n+=snprintf(line+n,sizeof(line)-n," why=%s\r\n",r->reason);
   }
  }
+#if !MUL_RANGING_AUDIT
  else if(r->event==9||r->event==11)n=snprintf(line,sizeof(line),"MUL TWR: id=%" PRIu32 " result=FAILED reason=%s\r\n",r->cycle,r->reason);
  else if(r->event==8||r->event==10){
   uint32_t mm=rangeMm(r->t[0]);
   uint32_t raw=rangeMm(r->t[1]);
   n=snprintf(line,sizeof(line),"MUL TWR: id=%" PRIu32 " role=%s ref=0x%02X fol=0x%02X result=OK tof_dtu=%" PRIu32 " distance_m=%" PRIu32 ".%03" PRIu32 " power=%s raw_mm=%" PRIu32 "\r\n",
    r->cycle,(r->event==10?r->local!=r->initiator:r->local)?"RESP":"INIT",r->initiator,r->responder,(uint32_t)r->t[0],mm/1000,mm%1000,r->why?"APPLIED":"UNAVAILABLE",raw);
- }else{
+ }
+#endif
+ else{
   uint64_t a=r->t[2*part],b=r->t[2*part+1];
   n=snprintf(line,sizeof(line),"SL1 c=%" PRIu32 " l=%02X e=%u i=%u j=%u k=%u a=%02X%08" PRIX32 " b=%02X%08" PRIX32 " w=%u z=%" PRIu32 "\r\n",
    r->cycle,r->local,r->event,r->initiator,r->responder,part,(unsigned)(a>>32),(uint32_t)a,(unsigned)(b>>32),(uint32_t)b,r->why,mulLogCounter(logDropped));
  }
  if(n>0&&(unsigned)n<sizeof(line)&&write(line,n)){
-  unsigned parts=r->event>=10?2:r->event>=8?1:4;
+  unsigned parts=r->event>=10?(MUL_RANGING_AUDIT?1:2):r->event>=8?1:4;
   if(++part==parts){ready=false;part=0;}
  }
 }

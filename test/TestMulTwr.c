@@ -101,6 +101,9 @@ void dwSetTxRxTime(dwDevice_t *dev, const dwTime_t time) {
   else radio(dev)->now=mulTimestampMask(radio(dev)->now+radio(dev)->setupLag);
 }
 void dwSpiRead(dwDevice_t *dev, uint8_t reg, uint32_t sub, void *data, size_t size) {
+#if MUL_RANGING_AUDIT
+  if(reg==RX_TIME) {TEST_ASSERT_EQUAL(5,sub);TEST_ASSERT_EQUAL(4,size);memset(data,0,size);return;}
+#endif
 #if MUL_RX_DIAG
   if(reg==0x19){TEST_ASSERT_EQUAL(4,size);uint32_t state=radio(dev)->receiving?0x050500:0x010000;memcpy(data,&state,4);return;}
   if(reg==SYS_STATUS){TEST_ASSERT_EQUAL(5,size);memcpy(data,dev->sysstatus,5);return;}

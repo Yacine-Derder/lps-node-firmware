@@ -3,6 +3,9 @@
 #define MUL_LOG_H
 #include <stdbool.h>
 #include <stdint.h>
+#ifndef MUL_RANGING_AUDIT
+#define MUL_RANGING_AUDIT 0
+#endif
 enum {mulLogQuiet=0,mulLogNormal=1,mulLogDebug=2};
 unsigned mulLogLevel(void);
 void mulLogSetLevel(unsigned level);

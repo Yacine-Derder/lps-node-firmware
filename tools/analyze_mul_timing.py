@@ -51,17 +51,33 @@ def records(lines):
                 row['tx_error_dtu'] = delta(pieces[1], pieces[0])
             elif event == 3 and why == 0:
                 row['worker_us'] = delta(pieces[1], pieces[0]) / DTU_US
+            elif event == 4 and why == 2:
+                row.update(stage=pieces[2],irq_status_snapshot=pieces[3])
+            elif event == 4 and why == 3:
+                row.update(dispatch_phase_us=pieces[0]/DTU_US,poll_offset_us=pieces[1],
+                           follower_unseen=bool(pieces[2]&1),insufficient_lead=bool(pieces[2]&2),
+                           operation=pieces[3])
+            elif event == 4 and why == 4:
+                row.update(raw_rx_dtu=pieces[0],irq_status=pieces[1],first_path_index=pieces[2]&0xffff,
+                           first_path_amplitude1=pieces[2]>>16,stage=pieces[3],
+                           lde_done=bool(pieces[1]&(1<<10)),lde_error=bool(pieces[1]&(1<<18)))
             elif event == 5 and why == 0:
                 row['mapping_us'] = delta(pieces[1], pieces[0]) / DTU_US
                 row['software_prepare_us'] = delta(pieces[2], pieces[0]) / DTU_US
                 row['prepare_opens_dtu'] = pieces[3]
+            elif event == 6 and why == 3:
+                row.update(dx_time_dtu=pieces[0],setup_lead_us=delta(pieces[0],pieces[1])/DTU_US,
+                           warning_status=pieces[2],stage=pieces[3])
             elif event == 6:
                 row['radio_prepare_us'] = delta(pieces[1], pieces[0]) / DTU_US
                 row['configured_lead_us'] = delta(pieces[2], pieces[1]) / DTU_US
                 if why == 0:
                     row['armed_lead_us'] = delta(pieces[2], pieces[3]) / DTU_US
             elif event == 7:
-                row['poll_error_dtu'] = delta(pieces[1], pieces[0])
+                if pieces[2]:
+                    row.update(tx_error_dtu=delta(pieces[1], pieces[0]),stage=pieces[2])
+                else:
+                    row['poll_error_dtu'] = delta(pieces[1], pieces[0])
             yield row
             del pending[key]
 

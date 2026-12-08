@@ -19,8 +19,8 @@ void test_quietAndNormalDoNotProduceTimingRecordsButKeepCountersAndErrors(void){
   mulLogTimingCount(3,0);mulLogRecord_t r={.event=3,.cycle=123};mulLogPush(&r);
   TEST_ASSERT_EQUAL(before+1,mulLogCounter(logKalman));drain();TEST_ASSERT_EQUAL_STRING("",output);
   r.event=8;r.t[0]=120;r.t[1]=103;r.initiator=132;r.responder=141;mulLogPush(&r);drain();
-  TEST_ASSERT_EQUAL(level!=0,strstr(output,"result=OK")!=NULL);output[0]=0;
-  r.event=9;r.reason="late_setup";mulLogPush(&r);drain();TEST_ASSERT_NOT_NULL(strstr(output,"late_setup"));output[0]=0;
+  TEST_ASSERT_EQUAL(level!=0&&!MUL_RANGING_AUDIT,strstr(output,"result=OK")!=NULL);output[0]=0;
+  r.event=9;r.reason="late_setup";mulLogPush(&r);drain();TEST_ASSERT_EQUAL(!MUL_RANGING_AUDIT,strstr(output,"late_setup")!=NULL);output[0]=0;
  }
 }
 void test_backpressureOverflowAndLevelChangePreserveLossAccounting(void){
@@ -36,14 +36,15 @@ void test_backpressureOverflowAndLevelChangePreserveLossAccounting(void){
 void test_normalSummariesAndMaximumTwrRecordFitAtomicUsbWrites(void){
  mulLogSetLevel(mulLogNormal);tick=5000/portTICK_PERIOD_MS;drain();TEST_ASSERT_NOT_NULL(strstr(output,"LOG tx_ok="));TEST_ASSERT_NOT_NULL(strstr(output,"LOG filtered="));
  output[0]=0;mulLogRecord_t r={.event=8,.cycle=UINT32_MAX,.t={65535,65535},.local=1,.initiator=254,.responder=253};
- mulLogPush(&r);drain();TEST_ASSERT_EQUAL(127,strlen(output));TEST_ASSERT_NOT_NULL(strstr(output,"distance_m=307.475"));
+ mulLogPush(&r);drain();TEST_ASSERT_EQUAL(MUL_RANGING_AUDIT?0:127,strlen(output));
+ TEST_ASSERT_EQUAL(!MUL_RANGING_AUDIT,strstr(output,"distance_m=307.475")!=NULL);
 }
 void test_geometryRangesCarryBoundedMachineMetadataAndPreserveHumanLogs(void) {
  mulLogSetLevel(mulLogNormal);
  mulLogRecord_t r={.event=10,.cycle=UINT32_MAX,.local=254,.initiator=254,.responder=253,
    .why=1,.t={65535,65535,UINT64_C(0xffffffffff),UINT64_MAX,UINT32_MAX,4}};
  mulLogPush(&r);writable=false;mulLogPoll(sink);TEST_ASSERT_EQUAL_STRING("",output);
- writable=true;drain();TEST_ASSERT_NOT_NULL(strstr(output,"result=OK"));
+ writable=true;drain();TEST_ASSERT_EQUAL(!MUL_RANGING_AUDIT,strstr(output,"result=OK")!=NULL);
  TEST_ASSERT_NOT_NULL(strstr(output,"MR1 c=4294967295 i=254 j=253 l=254 t=FFFFFFFFFF e=FFFFFFFFFFFFFFFF p=FFFFFFFF b=4 s=0"));
  TEST_ASSERT_NOT_NULL(strstr(output,"s=0 mm=307475 raw=307475 q=1 why=ok"));
  output[0]=0;r.event=11;r.reason="reservation_turnaround";mulLogPush(&r);drain();
