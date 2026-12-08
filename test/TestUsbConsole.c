@@ -101,6 +101,24 @@ void test_boundedAtomicTxReservesErrorSpaceAndNeverPartiallyEnqueues(void) {
  TEST_ASSERT_FALSE(CDC_TryWrite(NULL,1));
  CDC_DeInit_FS();TEST_ASSERT_FALSE(CDC_TryWrite("x",1));TEST_ASSERT_EQUAL(0,critical);
 }
+void test_measurementRemainsQueuedWhenCdcHasNoRoomForAnAtomicLine(void) {
+ mulLogRecord_t r={.event=11,.cycle=42,.reason="timeout",.initiator=132,.responder=135};
+ uint32_t emitted=mulLogCounter(logMr1Emitted),dropped=mulLogCounter(logMr1Dropped);
+ unsigned before=txBytes;
+ mulLogPush(&r);
+ txSpaces=64;
+ mulLogPoll(CDC_TryWrite);
+ TEST_ASSERT_EQUAL_UINT32(before,txBytes);
+ TEST_ASSERT_EQUAL_UINT32(1,mulLogCounter(logMr1Used));
+ TEST_ASSERT_EQUAL_UINT32(emitted,mulLogCounter(logMr1Emitted));
+ txSpaces=512;
+ for(unsigned i=0;i<2;i++)mulLogPoll(CDC_TryWrite);
+ TEST_ASSERT_TRUE(txBytes>before);
+ TEST_ASSERT_EQUAL_UINT32(0,mulLogCounter(logMr1Used));
+ TEST_ASSERT_EQUAL_UINT32(emitted+1,mulLogCounter(logMr1Emitted));
+ TEST_ASSERT_EQUAL_UINT32(dropped,mulLogCounter(logMr1Dropped));
+}
+
 void test_unifiedLineSessionSurvivesPacketBoundariesAndDisconnectClearsIt(void) {
  packet(":con",4);drain(true);packet("sole\r\nSH",8);drain(true);
  packet("OW\nOFF extra\n",13);drain(true);TEST_ASSERT_EQUAL(0,writes);TEST_ASSERT_TRUE(uwbControlRequested());

@@ -52,7 +52,7 @@ no duplicate field or configuration-sector migration is introduced.
 | Level | LPS | STM32 RLR |
 |---|---|---|
 |quiet|No SL1 production or successful TWR text; errors/control replies retained; `:diag` counters|No optional human packet traces/summaries; on-demand reception/clock/AR/transport counters|
-|normal|Concise legacy-compatible TWR result lines;12 small counter lines every5seconds when output drains; no SL1|Periodic reception summary in safe idle phase; concise standalone TWR results; no legacy per-packet OBS text|
+|normal|MR1 plus concise TWR text (MR1 only in the audit build), idle counter summary every 5 seconds, and no SL1|Periodic reception summary in safe idle phase; concise standalone TWR results; no legacy per-packet OBS text|
 |debug|SL1 e1..7 including preparation, mapping, radio arm and actual POLL; normal results/counters|Detailed legacy OBS outside RX dispatch; existing on-demand frame/clock diagnostics; all structured records|
 
 Errors can still be lost under output pressure. Absence of a printed error is
@@ -60,20 +60,70 @@ never evidence of absence of failures. LPS `LOG` counters are boot-cumulative:
 `tx_ok`, `tx_fail`, `slot_miss` (accepted reference whose follower TX could not
 arm), `kalman` (completed worker), `postpone` (once per deferred observation),
 `backlog`, `overrun` (worker exceeds configured allowance), `prep_fail`, `twr_ok`,
-`twr_fail`, `dropped` (queue overflow), `filtered` (queued record discarded after
-level reduction). SL1 `z` now reports aggregate human-log overflow. Timing fields
-and the four-part SL1 envelope remain compatible with `analyze_mul_timing.py`.
-Counters wrap uint32 and are not cleared by a level change. Quiet does not produce
-optional success/timing records; it still counts every outcome. Filtered pending
-SL1 parts may form an expected partial record at a level-change boundary.
+`twr_fail`, `dropped` (overflow across both queues), and `filtered` (queued
+diagnostic or legacy text discarded after a level reduction). SL1 `z` retains
+the same aggregate overflow meaning. The timing fields and four-part envelope
+remain compatible with `analyze_mul_timing.py`.
 
-The LPS existing four-record ring and one pending record are reused for human
-TWR results and timing records. All formatting/division/USB output happens in
-main, with bounded atomic writes of at most127bytes and retry on backpressure.
-No blocking success/error `printf` remains in the TWR owner. Debug-only hardware
-timestamps are evaluated only at debug; clock overruns are counted at every
-level. Optional AA1 is also runtime-debug gated, with its own existing loss
-counter. AA1 and SL1 are separate build variants on this constrained target.
+At revision `1eeb373`, a burst of three queued traces followed by the completion
+SL1 could fill the shared four-record ring before the MR1 from the same callback.
+Both the successful completion and cancellation paths submit their SL1 ahead of
+MR1. The ring discarded the incoming record on overflow. The queue regression
+reproduces this ordering and loss without radio hardware.
+
+MR1 now owns an eight-record FIFO. A separate four-record FIFO serves SL1 and,
+in non-audit builds, standalone legacy TWR results. Main selects MR1 first at
+each record boundary and retains the head slot until the last line is accepted.
+A rejected first line leaves the serializer free to select MR1 on its next poll.
+Once a line is accepted, the remaining parts finish in order, even if verbosity
+changes. Accepted MR1 records survive level changes. Quiet still suppresses new
+success submissions and SL1, while retaining ranging failure records. Continuous
+MR1 backlog can starve SL1. SL1 gets service when MR1 drains, with FIFO ordering
+within each class.
+
+`:diag` exposes these additional boot-cumulative counters, with uint32 wrap:
+
+| Counters | Meaning |
+|---|---|
+| `mr1_offered`, `sl1_offered` | Submissions eligible at the current verbosity and build profile |
+| `mr1_queued`, `sl1_queued` | Submissions admitted |
+| `mr1_emitted`, `sl1_emitted` | Records whose full set of lines was accepted by the USB CDC TX queue |
+| `mr1_dropped`, `sl1_dropped` | Terminal losses from overflow, format errors, and, for SL1, queued filtering |
+| `mr1_used`, `mr1_peak`, `diag_used`, `diag_peak` | Current and peak slots used, including any active record. The diagnostic FIFO can also contain legacy text. |
+| `mr1_format`, `sl1_format`, `other_format` | Serialization failures. A failed legacy prefix is counted separately so the following MR1 still gets a write attempt. |
+| `mr1_retry`, `sl1_retry`, `other_retry` | Rejected atomic write attempts, including backpressure or a closed port. Multiple attempts can refer to one line. `other_retry` covers legacy text and the idle summary. |
+
+At a drained checkpoint for either class, `offered = emitted + dropped` and
+`offered - queued` is the admission loss. Use counter deltas across the same boot.
+The snapshot spans several console pages, so read it with RF stopped and the
+queues drained when checking exact identities. The five-second idle summary
+keeps its original pages. USB endpoint reset can discard bytes already accepted
+into CDC, and host-side logging can lose bytes after transfer. Reconcile the raw
+capture and connection boundaries against the firmware counters when validating
+delivery.
+
+The higher-priority UWB task makes a bounded slot copy and updates counters in
+a critical section. Main formats outside that section, with atomic CDC writes
+of up to 127 bytes. USB CDC is the experiment transport. The optional 115200-baud
+8N1 UART carries legacy console output and has a nominal capacity of 11,520 B/s.
+Changing its baud rate has no effect on MR1/SL1 over CDC. CDC has a 512-byte TX
+queue, the logger preserves 64 bytes for control, and the USB endpoint uses
+64-byte packets. Already accepted CDC bytes and a partially emitted SL1 can
+delay an MR1. The priority queues cannot compensate for an indefinitely stalled
+host or sustained measurement demand above the drain rate.
+
+The 100 ms experiment schedule offers up to roughly 1.27 kB/s per ALR for
+MR1 alone in the audit build (one 127-byte terminal line per cycle). A
+four-line SL1 record can cost four times as much as a single line, and several
+SL1 records can arrive within one radio exchange. Drain rate and burst
+headroom depend on USB and host service.
+
+The GCC 13.2.1 stationary audit image uses 130,704/131,072 bytes of Flash and
+15,588/16,384 bytes of RAM including stack reservations. Against the same
+baseline profile, it uses 624 additional bytes of RAM. USB-only link-time
+optimization fits both stationary variants within Flash. In the audit ELF the
+logger producer frame is 40 bytes and the poll frame is 232 bytes, excluding
+callees. Radio WCET and full stack high-water marks need board measurements.
 
 **Verbosity never filters STM32 machine UWB packets, TDoA vectors, raw RX/TX,
 clock snapshots, replay fragments, quality records, health/drop reports or
@@ -83,9 +133,9 @@ if mandatory/research telemetry already saturates UART or network queues. Keep
 checking the replay validator and transport counters at every level. There is no
 ESP32 firmware/protocol change.
 
-## Builds and resources
+## Earlier four-robot build and resource reference
 
-Production SL1 capability is now present by default, dormant until debug:
+SL1 is available by default and dormant until debug:
 
 ```sh
 cd ~/Documents/lps-node-firmware
@@ -96,6 +146,9 @@ python3 tools/test/check_mul_image.py bin/lps-node-firmware.elf
 The profile explicitly retains stationary channel5,6000ms propagation age and
 zero separation speed. It is justified only for the stationary experiment.
 No active plan or device setting is changed by building.
+
+Measurements below predate the priority queues. Use the image checker on the
+actual candidate before programming.
 
 | Image | Flash /131072 | RAM /16384, including stack reservations |
 |---|---:|---:|
@@ -131,7 +184,76 @@ includes log filtering/backpressure/overflow/maximum atomic line, persistent
 migration and interrupted writes, RF-live no-write/no-restart, identical
 broadcast bytes and complete Kalman state at quiet/normal/debug.
 
-## Operator-only deployment and 30-second four-robot test
+## P0 six-robot hardware validation after approval
+
+1. Build and archive the exact stationary audit image. Use the same command
+   with `EXTRA_CFLAGS=-DMUL_RANGING_AUDIT=0` for the audit-off control. Archive
+   each artifact before the next build.
+
+   ```sh
+   cd ~/Documents/lps-node-firmware
+   make clean
+   make -j4 -f profiles/stationary-ch5.mk BOOTLOAD=0 EXTRA_CFLAGS=-DMUL_RANGING_AUDIT=1
+   python3 tools/test/check_mul_image.py bin/lps-node-firmware.elf
+   cp bin/lps-node-firmware.elf bin/alr-p0-audit.elf
+   cp bin/lps-node-firmware.dfu bin/alr-p0-audit.dfu
+   sha256sum bin/alr-p0-audit.elf bin/alr-p0-audit.dfu
+   ```
+
+2. Save the current firmware artifacts and read back `:status`, `:cfg show`,
+   `:plan show`, and `:cal show` on ALRs 132, 134, 133, and 135. Restore any
+   temporary runtime verbosity to its saved value before issuing `:off` and
+   waiting for `RF requested=0 running=0`. Stop the RLRs with their existing
+   controls during programming. With one ALR in DFU mode at a time (legacy
+   USB menu key `u`), confirm exactly one matching entry and program the
+   archived artifact. USB permissions may require `sudo`.
+
+   ```sh
+   dfu-util -l -d 0483:df11
+   dfu-util -d 0483:df11 -a 0 -D bin/alr-p0-audit.dfu -s :leave
+   ```
+
+   Verify the device remains RF off after restart and compare the readback.
+   Retain the experiment's codec 6 plan `CD303F83`, calibration, PHY and IDs.
+   Verify the 100 ms reference cycle, slots 0/5/10/15 ms in order
+   132/134/133/135, nominal POLL at 33.1 ms and 5 ms reply interval. Leave the
+   RLR and ESP firmware in place. Use the same per-device procedure with the
+   archived audit-off image for the control.
+
+3. Keep positions, orientation, cabling and capture software fixed across
+   runs. Capture all four ALR USB streams and the existing ROS/RLR streams to
+   a new directory. Open USB capture before RF start and keep it open through
+   start, stop, and counter readout. Take a pre-run `:diag` while idle. Start
+   the two RLRs, the ALR followers, then reference 132. Set runtime debug on
+   each running ALR with `:cfg set verbosity debug`. After warmup, retain at
+   least 120 seconds. Keep recording at the end, restore saved verbosity
+   before stopping RF, wait for `mr1_used=0` and `diag_used=0`, and take the
+   post-run `:diag`. Save the entire bracketed USB capture for counter
+   reconciliation. Use a separate settled subwindow for timing comparisons.
+   Repeat at normal verbosity on the audit image and at debug on the
+   audit-off control.
+
+4. Count MR1 lines per node and outcome across the counter bracket. Require
+   the counts to match `mr1_emitted` deltas, with zero `mr1_dropped` and
+   `mr1_format` deltas under continuous capture. Reconcile both class
+   identities and check the USB connection generation. Decode saved USB text
+   with `python3 tools/analyze_mul_timing.py <alr-serial-text-files>`. Join
+   e4/w0 completion SL1 to successful MR1 by node, cycle and directed pair on
+   132–135, 133–134 and 134–135. Correlate e4/w2 cancellations and failure
+   reasons separately. Expect all captured terminal SL1s for those pairs to
+   have matching MR1s in the drained bracket. A partial SL1 within a stable USB
+   session requires investigation. Record accepted SL1 loss and any retry
+   increase during backpressure.
+
+5. Compare old and new captures per scheduled pair for opportunity coverage,
+   endpoint agreement on ranges, explicit failures, arm lead, exact TX
+   markers, slot misses, timing overruns, and RLR vector coverage. Use the
+   plan's configured minimum lead for the relevant operation. Match each
+   captured MR1 against ROS output and treat capture gaps, timing regressions
+   or unexplained count differences as failed validation. Preserve the prior
+   DFU and return the lab to its agreed RF state after the test.
+
+## Earlier operator-only deployment and 30-second four-robot test
 
 None of these hardware steps were executed by the agent.
 

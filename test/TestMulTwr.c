@@ -1948,6 +1948,12 @@ void test_tdmaReferenceRestartCancelsPendingWorkerArmedSlotAndOldReservation(voi
  }
 }
 
+static bool acceptLog(const char *line,unsigned length) {
+ TEST_ASSERT_TRUE(length<=128);
+ TEST_ASSERT_EQUAL('\n',line[length-1]);
+ return true;
+}
+
 void test_ffFiveMessageExchangePreservesBothReferenceCalibrationOwners(void) {
  const int32_t rates[]={-150000,0,150000};
  for(unsigned r=0;r<3;r++) {
@@ -1971,7 +1977,17 @@ void test_ffFiveMessageExchangePreservesBothReferenceCalibrationOwners(void) {
   TEST_ASSERT_TRUE(mulTwrStartTargets(ctx(0),&radios[0].device,3,
     mulTimestampMask(origins[0]+(uint64_t)op.pollUs*MS/1000),
     mulTimestampMask(origins[0]+(uint64_t)op.endUs*MS/1000)));
+  for(unsigned i=0;i<40;i++)mulLogPoll(acceptLog);
+  mulLogRecord_t trace={.event=4,.cycle=3,.initiator=133,.responder=134};
+  for(unsigned i=0;i<mulLogDiagCapacity;i++)mulLogPush(&trace);
+  uint32_t offered=mulLogCounter(logMr1Offered),dropped=mulLogCounter(logMr1Dropped);
+  uint32_t emitted=mulLogCounter(logMr1Emitted);
   completeExchange();TEST_ASSERT_FALSE(ctx(0)->active);TEST_ASSERT_FALSE(ctx(1)->active);
+  TEST_ASSERT_EQUAL_UINT32(offered+2,mulLogCounter(logMr1Offered));
+  TEST_ASSERT_EQUAL_UINT32(dropped,mulLogCounter(logMr1Dropped));
+  TEST_ASSERT_EQUAL_UINT32(2,mulLogCounter(logMr1Used));
+  for(unsigned i=0;i<40;i++)mulLogPoll(acceptLog);
+  TEST_ASSERT_EQUAL_UINT32(emitted+2,mulLogCounter(logMr1Emitted));
   TEST_ASSERT_UINT32_WITHIN(1,flight,ctx(1)->candidateTof);
   TEST_ASSERT_TRUE(physical<(int64_t)op.endUs*MS/1000);
   for(unsigned n=0;n<2;n++) {
